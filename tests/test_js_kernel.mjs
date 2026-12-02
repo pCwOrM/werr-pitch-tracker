@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import {
   FeedIntegrityFilter,
   MatchStateMachine,
+  WerrStreamBridge,
   classifyZMod9Regime,
   computeProceduralWeights,
   evaluatePitchTelemetry,
   isResonantSubidealI3,
+  synthesizeTacticalPlayers,
 } from "../src/werr_pitch_kernel.js";
 
 // 1. Procedural weights determinism & bounds
@@ -47,5 +49,18 @@ assert.equal(sm.awayPlayers, 7);
 // 5. Telemetry evaluation
 const tel = evaluatePitchTelemetry({ x: 88, y: 50 }, [{ team: "home", x: 85, y: 49 }]);
 assert.ok([0, 3, 6].includes(tel.regime_mod9));
+
+// 6. WerrStreamBridge 60fps Cubic Hermite + OED Homeostatic Damping
+const bridge = new WerrStreamBridge();
+const pInit = synthesizeTacticalPlayers({ x: 50, y: 50 }, 0);
+const pNext = synthesizeTacticalPlayers({ x: 60, y: 54 }, 0.1);
+bridge.pushAnchor({ ball: { x: 50, y: 50, z: 0 }, players: pInit, werr: { regime_mod9: 3 } }, 1000);
+bridge.pushAnchor({ ball: { x: 60, y: 54, z: 0 }, players: pNext, werr: { regime_mod9: 3 } }, 1100);
+const mid = bridge.sample(1150);
+assert.ok(mid.ball.x > 50 && mid.ball.x < 60, "Midpoint interpolation must lie strictly between anchors");
+assert.equal(mid.players.length, 22);
+const gap = bridge.sample(1600); // 500ms network gap -> OED damping
+assert.ok(Number.isFinite(gap.ball.x) && gap.ball.x >= 1 && gap.ball.x <= 99);
+assert.ok(gap.gapMs > 0);
 
 console.log("ALL JS KERNEL TESTS PASSED");

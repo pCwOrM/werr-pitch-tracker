@@ -1,6 +1,7 @@
 import {
   FeedIntegrityFilter,
   MatchStateMachine,
+  WerrStreamBridge,
   evaluatePitchTelemetry,
   regimeLabel,
   synthesizeTacticalPlayers,
@@ -13,6 +14,7 @@ const renderer = new PitchRenderer(canvas);
 const simulator = new MatchSimulator();
 const integrityFilter = new FeedIntegrityFilter();
 const matchRV = new MatchStateMachine();
+const streamBridge = new WerrStreamBridge();
 
 let lang = "en";
 let sourceMode = "synthetic"; // "synthetic" | "replay" | "ws"
@@ -138,7 +140,8 @@ function processFrame(rawFrame, isReset = false) {
   ui.valRegime.textContent = regimeLabel(werr.regime_mod9, lang);
   ui.valRegime.className = `metric-value regime-${werr.regime_mod9}`;
   ui.valDanger.textContent = werr.danger_index.toFixed(2);
-  ui.valLatency.textContent = `${werr.latency_ms.toFixed(2)} ms`;
+  ui.valLatency.textContent =
+    sourceMode === "ws" ? `${werr.latency_ms.toFixed(2)} ms · 60fps` : `${werr.latency_ms.toFixed(2)} ms`;
   ui.valIntegrity.textContent = filtered.integrity_ok
     ? `OK · ${integrityFilter.anomaliesFiltered} filtered`
     : `BLOCKED · ${integrityFilter.anomaliesFiltered} filtered`;
@@ -152,12 +155,17 @@ function processFrame(rawFrame, isReset = false) {
   ui.barAway.style.width = `${awayPct}%`;
 
   lastRenderedFrame = { ball: cleanBall, players, werr };
-  renderer.render(lastRenderedFrame);
+  if (sourceMode === "ws") {
+    streamBridge.pushAnchor(lastRenderedFrame, performance.now());
+  } else {
+    renderer.render(lastRenderedFrame);
+  }
 }
 
 function resetEngine(keepDefaultNames = false) {
   integrityFilter.reset();
   matchRV.reset();
+  streamBridge.reset();
   renderer.resetOverlays();
   prevMomentum = 0;
   wsFrameCount = 0;
@@ -350,6 +358,12 @@ function tick(now) {
         ui.scrubber.value = replayIdx;
         ui.frameCounter.textContent = `${replayIdx + 1} / ${replayFrames.length}`;
         accumulator -= 0.1;
+      }
+    } else if (sourceMode === "ws" && streamBridge.hasData()) {
+      const smooth = streamBridge.sample(now);
+      if (smooth) {
+        lastRenderedFrame = smooth;
+        renderer.render(smooth);
       }
     }
   }

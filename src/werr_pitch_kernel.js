@@ -429,3 +429,130 @@ export class MatchStateMachine {
     };
   }
 }
+
+/**
+ * 60fps Deterministic WERR OED Sub-Frame Stream Bridge:
+ * Bridges 1 Hz - 10 Hz or jittery WebSocket packets with Cubic Hermite splines
+ * and Z/9Z-modulated OED homeostatic velocity damping during network gaps.
+ */
+export class WerrStreamBridge {
+  constructor() {
+    this.reset();
+  }
+
+  reset() {
+    this.prevFrame = null;
+    this.currFrame = null;
+    this.prevArrivalMs = 0;
+    this.currArrivalMs = 0;
+    this.intervalMs = 100.0;
+    this.ballVel = { vx: 0, vy: 0 };
+    this.playerVel = new Map();
+  }
+
+  hasData() {
+    return this.currFrame !== null;
+  }
+
+  pushAnchor(frame, nowMs = typeof performance !== "undefined" ? performance.now() : Date.now()) {
+    if (!this.currFrame) {
+      this.prevFrame = frame;
+      this.currFrame = frame;
+      this.prevArrivalMs = nowMs;
+      this.currArrivalMs = nowMs;
+      this.ballVel = { vx: 0, vy: 0 };
+      this.playerVel.clear();
+      return;
+    }
+
+    // Sample current displayed state so transitions never snap visually
+    const displayed = this.sample(nowMs);
+    const measuredDt = Math.max(20, nowMs - this.currArrivalMs);
+    if (measuredDt <= 1500) {
+      this.intervalMs = Math.max(60, Math.min(1200, 0.75 * this.intervalMs + 0.25 * measuredDt));
+    }
+
+    const dtSec = Math.max(0.05, this.intervalMs / 1000.0);
+    this.ballVel = {
+      vx: (frame.ball.x - displayed.ball.x) / dtSec,
+      vy: (frame.ball.y - displayed.ball.y) / dtSec,
+    };
+
+    const dispMap = new Map((displayed.players || []).map((p) => [p.id, p]));
+    this.playerVel.clear();
+    for (const p of frame.players || []) {
+      const dp = dispMap.get(p.id);
+      if (dp) {
+        this.playerVel.set(p.id, { vx: (p.x - dp.x) / dtSec, vy: (p.y - dp.y) / dtSec });
+      }
+    }
+
+    this.prevFrame = displayed;
+    this.currFrame = frame;
+    this.prevArrivalMs = this.currArrivalMs;
+    this.currArrivalMs = nowMs;
+  }
+
+  sample(nowMs = typeof performance !== "undefined" ? performance.now() : Date.now()) {
+    if (!this.currFrame) return null;
+    if (!this.prevFrame) return this.currFrame;
+
+    const elapsedMs = Math.max(0, nowMs - this.currArrivalMs);
+    const alpha = elapsedMs / Math.max(40, this.intervalMs);
+
+    if (alpha <= 1.0) {
+      // Smoothstep / Cubic Hermite blend between displayed start and incoming anchor
+      const t = alpha;
+      const s = t * t * (3.0 - 2.0 * t);
+      const bx = this.prevFrame.ball.x + (this.currFrame.ball.x - this.prevFrame.ball.x) * s;
+      const by = this.prevFrame.ball.y + (this.currFrame.ball.y - this.prevFrame.ball.y) * s;
+      const bz = (this.prevFrame.ball.z || 0) + ((this.currFrame.ball.z || 0) - (this.prevFrame.ball.z || 0)) * s;
+
+      const prevMap = new Map((this.prevFrame.players || []).map((p) => [p.id, p]));
+      const players = (this.currFrame.players || []).map((p) => {
+        const pp = prevMap.get(p.id);
+        if (!pp) return p;
+        return {
+          ...p,
+          x: pp.x + (p.x - pp.x) * s,
+          y: pp.y + (p.y - pp.y) * s,
+        };
+      });
+
+      return {
+        ball: { ...this.currFrame.ball, x: bx, y: by, z: bz },
+        players,
+        werr: this.currFrame.werr,
+        bridged: true,
+        gapMs: 0,
+      };
+    }
+
+    // WERR OED v4.0 Homeostatic Velocity Damping during network/API gaps (capped at 1.5s)
+    const extraSec = Math.min(1.5, (elapsedMs - this.intervalMs) / 1000.0);
+    const regime = this.currFrame.werr?.regime_mod9 ?? 3;
+    const k = regime === 0 ? 5.0 : regime === 6 ? 3.2 : 1.8;
+    const damp = (1.0 - Math.exp(-k * extraSec)) / k;
+
+    const bx = Math.max(1, Math.min(99, this.currFrame.ball.x + this.ballVel.vx * damp));
+    const by = Math.max(1, Math.min(99, this.currFrame.ball.y + this.ballVel.vy * damp));
+
+    const players = (this.currFrame.players || []).map((p) => {
+      const pv = this.playerVel.get(p.id);
+      if (!pv) return p;
+      return {
+        ...p,
+        x: Math.max(1, Math.min(99, p.x + pv.vx * damp)),
+        y: Math.max(1, Math.min(99, p.y + pv.vy * damp)),
+      };
+    });
+
+    return {
+      ball: { ...this.currFrame.ball, x: bx, y: by },
+      players,
+      werr: this.currFrame.werr,
+      bridged: true,
+      gapMs: Math.round(elapsedMs - this.intervalMs),
+    };
+  }
+}

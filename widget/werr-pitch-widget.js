@@ -1,6 +1,7 @@
 import {
   FeedIntegrityFilter,
   MatchStateMachine,
+  WerrStreamBridge,
   evaluatePitchTelemetry,
   regimeLabel,
   synthesizeTacticalPlayers,
@@ -116,10 +117,11 @@ export class WerrPitchTrackerElement extends HTMLElement {
 
     const filter = new FeedIntegrityFilter();
     const matchRV = new MatchStateMachine();
+    const bridge = new WerrStreamBridge();
     const sim = new MatchSimulator();
     let prevMom = 0;
 
-    const handleFrame = (frame, isReset = false) => {
+    const handleFrame = (frame, isReset = false, useBridge = false) => {
       const clean = filter.filter(frame.t_sec, frame.ball.x, frame.ball.y, isReset);
       matchRV.advanceClock(clean.tSec);
       if (Array.isArray(frame.events)) {
@@ -144,7 +146,7 @@ export class WerrPitchTrackerElement extends HTMLElement {
         regimeEl.className = `badge r${werr.regime_mod9}`;
       }
       if (metaEl) {
-        metaEl.textContent = `WERR O(1) · ${werr.latency_ms.toFixed(2)} ms · ${filter.anomaliesFiltered} filtered`;
+        metaEl.textContent = `WERR O(1) · ${werr.latency_ms.toFixed(2)} ms · 60fps · ${filter.anomaliesFiltered} filtered`;
       }
       const tot = Math.max(0.01, werr.pressure_home + werr.pressure_away);
       const hp = Math.round((werr.pressure_home / tot) * 100);
@@ -161,7 +163,9 @@ export class WerrPitchTrackerElement extends HTMLElement {
               snap.players_on_pitch.home,
               snap.players_on_pitch.away
             );
-      renderer.render({ ball: { ...frame.ball, x: clean.x, y: clean.y }, players, werr });
+      const renderObj = { ball: { ...frame.ball, x: clean.x, y: clean.y }, players, werr };
+      if (useBridge) bridge.pushAnchor(renderObj, performance.now());
+      else renderer.render(renderObj);
     };
 
     const stopStreams = () => {
@@ -201,13 +205,22 @@ export class WerrPitchTrackerElement extends HTMLElement {
       stopStreams();
       filter.reset();
       matchRV.reset();
+      bridge.reset();
       renderer.resetOverlays();
       this._ws = new WebSocket(url);
       this._ws.onmessage = (m) => {
         try {
-          handleFrame(JSON.parse(m.data), matchRV.eventLog.length === 0);
+          handleFrame(JSON.parse(m.data), matchRV.eventLog.length === 0, true);
         } catch (_) {}
       };
+      const wsLoop = (now) => {
+        if (bridge.hasData()) {
+          const smooth = bridge.sample(now);
+          if (smooth) renderer.render(smooth);
+        }
+        this._rafId = requestAnimationFrame(wsLoop);
+      };
+      this._rafId = requestAnimationFrame(wsLoop);
     };
 
     const loadFixtures = async () => {
