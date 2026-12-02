@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WERR CV Vision Studio — Phase 3 Live Computer Vision Control</title>
+  <meta name="description" content="Authenticated Phase 3 CV Vision Studio for live video source switching, OpenVINO YOLOv8n vs OpenCV Fast selection, WERR keyframe scheduling, and 4-corner homography calibration." />
+  <link rel="stylesheet" href="styles/main.css?v=20261203e" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">WERR CV STUDIO</span>
+      <div>
+        <h1 id="cvTitleText">Phase 3 Vision Engine &amp; Stream Studio</h1>
+        <div class="sub" id="cvSubtitleText">OpenVINO YOLOv8n · WERR Keyframe Scheduler · Zero-Trust Control Relay</div>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <a class="btn" href="index.html" style="text-decoration:none;" id="lnkTracker">Live Tracker</a>
+      <button class="btn active" id="btnCam2d">2D Tactical</button>
+      <button class="btn" id="btnCam25d">2.5D Isometric</button>
+      <button class="btn active" id="btnRadar">Z/9Z Radar</button>
+      <button class="btn" id="btnLang">TR / EN</button>
+      <a class="btn" href="widget/demo-embed.html" style="text-decoration:none;">B2B Widget</a>
+      <a class="btn" href="docs/WERR_PITCH_TRACKER_MASTER_DOSSIER_TR.html" style="text-decoration:none;">Dossier</a>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="card">
+      <div class="scoreboard">
+        <div class="team-box home">
+          <span class="team-dot home"></span>
+          <div>
+            <div class="team-name" id="homeName">CV HOME</div>
+            <div class="team-meta" id="homePlayersMeta">0 Players</div>
+          </div>
+        </div>
+        <div class="score-center">
+          <div class="score-digits" id="scoreDigits">0 - 0</div>
+          <div class="match-clock" id="matchClock">1H · 00:00</div>
+        </div>
+        <div class="team-box away">
+          <div>
+            <div class="team-name" id="awayName">CV AWAY</div>
+            <div class="team-meta" id="awayPlayersMeta">0 Players</div>
+          </div>
+          <span class="team-dot away"></span>
+        </div>
+      </div>
+
+      <div class="pitch-wrap">
+        <canvas id="pitchCanvas"></canvas>
+      </div>
+
+      <div class="telemetry-grid">
+        <div class="metric-box">
+          <div class="metric-label" id="lblDetector">Detector Engine</div>
+          <div class="metric-value" id="valDetector">opencv_fast</div>
+        </div>
+        <div class="metric-box">
+          <div class="metric-label" id="lblProcMs">Inference Latency</div>
+          <div class="metric-value" id="valProcMs">0.00 ms</div>
+        </div>
+        <div class="metric-box">
+          <div class="metric-label" id="lblSavings">WERR CPU Savings</div>
+          <div class="metric-value" id="valSavings">0.0%</div>
+        </div>
+        <div class="metric-box">
+          <div class="metric-label" id="lblRegimePlayers">Tracked / Z/9Z</div>
+          <div class="metric-value regime-3" id="valRegimePlayers">0 · τ≡3</div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="sidebar">
+      <div class="card">
+        <div class="panel-title">
+          <span id="lblStudioTitle">Phase 3 CV Control</span>
+          <div class="studio-row" style="gap:6px;">
+            <span class="badge-pill" id="pillWorker">CHECKING...</span>
+            <span class="badge-pill" id="pillYolo">YOLO: --</span>
+          </div>
+        </div>
+
+        <div class="studio-section">
+          <div class="studio-label" id="lblAuthTitle">Admin Authentication</div>
+          <div class="studio-row">
+            <input type="password" id="adminTokenInput" class="studio-input" placeholder="Paste CV_INGEST_TOKEN (stored in sessionStorage only)" style="flex:1 1 180px;" />
+            <button class="btn active" id="btnUnlock">Unlock Control</button>
+            <button class="btn" id="btnLock" style="display:none;">Lock</button>
+          </div>
+        </div>
+
+        <div class="studio-section">
+          <div class="studio-label" id="lblSourceSection">Part A — Video Source &amp; Stream</div>
+          <select id="cfgSourceType" class="studio-select">
+            <option value="sample">Built-in Sample Broadcast (sample_broadcast.mp4)</option>
+            <option value="local_file">Server Video Library (/videos/*.mp4)</option>
+            <option value="rtsp">Live RTSP / HLS / MP4 URL</option>
+          </select>
+
+          <select id="cfgVideoName" class="studio-select" style="display:none;">
+            <option value="sample_broadcast.mp4">sample_broadcast.mp4</option>
+          </select>
+
+          <input type="text" id="cfgStreamUrl" class="studio-input" placeholder="rtsp://... or https://.../stream.m3u8" style="display:none;" />
+
+          <div class="studio-row">
+            <label style="display:inline-flex; align-items:center; gap:6px; font-size:0.8rem; cursor:pointer;">
+              <input type="checkbox" id="cfgLoop" checked />
+              <span id="lblLoop">Loop Video Continuously</span>
+            </label>
+          </div>
+
+          <div class="studio-row">
+            <input type="text" id="cfgHomeName" class="studio-input" value="CV HOME" maxlength="24" placeholder="Home Team" style="flex:1 1 110px;" />
+            <input type="text" id="cfgAwayName" class="studio-input" value="CV AWAY" maxlength="24" placeholder="Away Team" style="flex:1 1 110px;" />
+          </div>
+        </div>
+
+        <div class="studio-section">
+          <div class="studio-label" id="lblEngineSection">Part B — Vision Engine &amp; WERR Scheduler</div>
+          <select id="cfgDetector" class="studio-select">
+            <option value="opencv_fast">OpenCV Fast (HSV + Contour CPU)</option>
+            <option value="openvino_yolo">OpenVINO YOLOv8n (Real Broadcast CPU)</option>
+          </select>
+          <div class="studio-row" style="justify-content:space-between;">
+            <span style="font-size:0.78rem; color:var(--text-muted);" id="lblKeyframe">WERR Keyframe Interval</span>
+            <strong style="font-size:0.8rem; font-family:var(--font-mono); color:var(--accent-cyan);" id="valKeyframe">5 frames</strong>
+          </div>
+          <input type="range" id="cfgKeyframe" min="1" max="15" value="5" style="width:100%;" />
+        </div>
+
+        <div class="studio-section">
+          <div class="studio-row" style="justify-content:space-between;">
+            <span class="studio-label" id="lblHomography">Homography 4-Corner (640x360)</span>
+            <button class="btn" id="btnResetCorners" style="padding:3px 8px; font-size:0.72rem; min-height:26px;">Reset Default</button>
+          </div>
+          <svg class="homography-preview" viewBox="0 0 640 360">
+            <rect x="0" y="0" width="640" height="360" fill="#0b1524" />
+            <rect x="2" y="2" width="636" height="356" fill="none" stroke="#1e2c45" stroke-width="2" />
+            <polygon id="homographyPoly" points="110,68 530,68 610,332 30,332" fill="rgba(16,185,129,0.22)" stroke="#10b981" stroke-width="3" />
+          </svg>
+          <div class="corner-grid">
+            <div class="corner-cell">
+              <span>Top-Left (TL)</span>
+              <div class="corner-inputs">
+                <input type="number" id="c0x" min="0" max="640" value="110" />
+                <input type="number" id="c0y" min="0" max="360" value="68" />
+              </div>
+            </div>
+            <div class="corner-cell">
+              <span>Top-Right (TR)</span>
+              <div class="corner-inputs">
+                <input type="number" id="c1x" min="0" max="640" value="530" />
+                <input type="number" id="c1y" min="0" max="360" value="68" />
+              </div>
+            </div>
+            <div class="corner-cell">
+              <span>Bottom-Right (BR)</span>
+              <div class="corner-inputs">
+                <input type="number" id="c2x" min="0" max="640" value="610" />
+                <input type="number" id="c2y" min="0" max="360" value="332" />
+              </div>
+            </div>
+            <div class="corner-cell">
+              <span>Bottom-Left (BL)</span>
+              <div class="corner-inputs">
+                <input type="number" id="c3x" min="0" max="640" value="30" />
+                <input type="number" id="c3y" min="0" max="360" value="332" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="studio-section">
+          <div class="studio-row">
+            <button class="btn active" id="btnApplyConfig" style="flex:1 1 160px;">Apply &amp; Hot-Swap Live</button>
+            <button class="btn btn-warn" id="btnRestartStream" style="flex:0 1 auto;">Restart</button>
+          </div>
+          <div class="studio-banner" id="studioBanner">Enter admin token to unlock live CV control.</div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <script type="module" src="src/cv_studio.js?v=20261203e"></script>
+</body>
+</html>

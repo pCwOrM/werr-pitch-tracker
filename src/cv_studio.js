@@ -1,0 +1,413 @@
+import { WerrStreamBridge, evaluatePitchTelemetry } from "./werr_pitch_kernel.js?v=20261203e";
+import { PitchRenderer } from "./pitch_renderer.js?v=20261203e";
+
+const WS_BASE = "wss://tracker-ws.werr.io";
+const HTTP_BASE = "https://tracker-ws.werr.io";
+const SESSION_TOKEN_KEY = "werr_cv_admin_token";
+const DEFAULT_CORNERS = [
+  [110, 68],
+  [530, 68],
+  [610, 332],
+  [30, 332],
+];
+
+const canvas = document.getElementById("pitchCanvas");
+const renderer = new PitchRenderer(canvas);
+const streamBridge = new WerrStreamBridge();
+
+let lang = "en";
+let prevMomentum = 0;
+let lastFrameTime = performance.now();
+let controlWs = null;
+let controlAuthed = false;
+let streamWs = null;
+
+const el = {
+  homeName: document.getElementById("homeName"),
+  awayName: document.getElementById("awayName"),
+  homePlayersMeta: document.getElementById("homePlayersMeta"),
+  awayPlayersMeta: document.getElementById("awayPlayersMeta"),
+  scoreDigits: document.getElementById("scoreDigits"),
+  matchClock: document.getElementById("matchClock"),
+  valDetector: document.getElementById("valDetector"),
+  valProcMs: document.getElementById("valProcMs"),
+  valSavings: document.getElementById("valSavings"),
+  valRegimePlayers: document.getElementById("valRegimePlayers"),
+  pillWorker: document.getElementById("pillWorker"),
+  pillYolo: document.getElementById("pillYolo"),
+  adminTokenInput: document.getElementById("adminTokenInput"),
+  btnUnlock: document.getElementById("btnUnlock"),
+  btnLock: document.getElementById("btnLock"),
+  cfgSourceType: document.getElementById("cfgSourceType"),
+  cfgVideoName: document.getElementById("cfgVideoName"),
+  cfgStreamUrl: document.getElementById("cfgStreamUrl"),
+  cfgLoop: document.getElementById("cfgLoop"),
+  cfgHomeName: document.getElementById("cfgHomeName"),
+  cfgAwayName: document.getElementById("cfgAwayName"),
+  cfgDetector: document.getElementById("cfgDetector"),
+  cfgKeyframe: document.getElementById("cfgKeyframe"),
+  valKeyframe: document.getElementById("valKeyframe"),
+  homographyPoly: document.getElementById("homographyPoly"),
+  btnResetCorners: document.getElementById("btnResetCorners"),
+  btnApplyConfig: document.getElementById("btnApplyConfig"),
+  btnRestartStream: document.getElementById("btnRestartStream"),
+  studioBanner: document.getElementById("studioBanner"),
+};
+
+const cornerInputs = [0, 1, 2, 3].map((i) => ({
+  x: document.getElementById(`c${i}x`),
+  y: document.getElementById(`c${i}y`),
+}));
+
+const I18N = {
+  en: {
+    title: "Phase 3 Vision Engine & Stream Studio",
+    sub: "OpenVINO YOLOv8n · WERR Keyframe Scheduler · Zero-Trust Control Relay",
+    studioTitle: "Phase 3 CV Control",
+    authTitle: "Admin Authentication",
+    srcSec: "Part A — Video Source & Stream",
+    engSec: "Part B — Vision Engine & WERR Scheduler",
+    loop: "Loop Video Continuously",
+    kf: "WERR Keyframe Interval",
+    homog: "Homography 4-Corner (640x360)",
+    apply: "Apply & Hot-Swap Live",
+    restart: "Restart",
+    unlock: "Unlock Control",
+    lock: "Lock",
+    tracker: "Live Tracker",
+    bannerDefault: "Enter admin token to unlock live CV control.",
+  },
+  tr: {
+    title: "Faz 3 Görüntü İşleme & Yayın Stüdyosu",
+    sub: "OpenVINO YOLOv8n · WERR Keyframe Zamanlayıcı · Sıfır-Güven Kontrol Rölesi",
+    studioTitle: "Faz 3 CV Kontrol Paneli",
+    authTitle: "Yönetici Kimlik Doğrulama",
+    srcSec: "Bölüm A — Video Kaynağı & Akış",
+    engSec: "Bölüm B — Görüntü Motoru & WERR Zamanlayıcı",
+    loop: "Videoyu Sürekli Döngüye Al",
+    kf: "WERR Keyframe Aralığı",
+    homog: "Homografi 4-Köşe Kalibrasyonu (640x360)",
+    apply: "Uygula & Canlı Geçiş Yap",
+    restart: "Yeniden Başlat",
+    unlock: "Kontrolü Aç",
+    lock: "Kilitle",
+    tracker: "Canlı Takip",
+    bannerDefault: "Canlı CV kontrolünü açmak için yönetici anahtarını girin.",
+  },
+};
+
+function setBanner(msg, kind = "") {
+  el.studioBanner.textContent = msg;
+  el.studioBanner.className = "studio-banner" + (kind ? ` ${kind}` : "");
+}
+
+function updateSourceFieldsVisibility() {
+  const mode = el.cfgSourceType.value;
+  el.cfgVideoName.style.display = mode === "local_file" ? "block" : "none";
+  el.cfgStreamUrl.style.display = mode === "rtsp" ? "block" : "none";
+}
+
+function readCorners() {
+  return cornerInputs.map((pair, idx) => {
+    const x = Math.max(0, Math.min(640, Number(pair.x.value) || DEFAULT_CORNERS[idx][0]));
+    const y = Math.max(0, Math.min(360, Number(pair.y.value) || DEFAULT_CORNERS[idx][1]));
+    return [Math.round(x * 10) / 10, Math.round(y * 10) / 10];
+  });
+}
+
+function writeCorners(corners) {
+  const list = Array.isArray(corners) && corners.length === 4 ? corners : DEFAULT_CORNERS;
+  list.forEach((pt, idx) => {
+    cornerInputs[idx].x.value = pt[0];
+    cornerInputs[idx].y.value = pt[1];
+  });
+  updateHomographySvg();
+}
+
+function updateHomographySvg() {
+  const pts = readCorners().map((pt) => `${pt[0]},${pt[1]}`).join(" ");
+  el.homographyPoly.setAttribute("points", pts);
+}
+
+function applyStatusSnapshot(st) {
+  if (!st || typeof st !== "object") return;
+  el.pillWorker.textContent = st.connected ? "CV WORKER ONLINE" : "CV WORKER STANDBY";
+  el.pillWorker.className = "badge-pill" + (st.connected ? " online" : "");
+  el.pillYolo.textContent = st.yolo_ready ? "YOLO: READY" : "YOLO: OFF";
+  el.pillYolo.className = "badge-pill" + (st.yolo_ready ? " yolo" : "");
+
+  el.valDetector.textContent = st.active_detector || "opencv_fast";
+  el.valProcMs.textContent = `${Number(st.proc_ms || 0).toFixed(2)} ms`;
+  el.valSavings.textContent = `${Number(st.cpu_savings_pct || 0).toFixed(1)}%`;
+
+  if (Array.isArray(st.available_videos) && st.available_videos.length > 0) {
+    const cur = el.cfgVideoName.value;
+    el.cfgVideoName.innerHTML = st.available_videos
+      .map((name) => `<option value="${name}">${name}</option>`)
+      .join("");
+    if (st.video_name && st.available_videos.includes(st.video_name)) {
+      el.cfgVideoName.value = st.video_name;
+    } else if (cur && st.available_videos.includes(cur)) {
+      el.cfgVideoName.value = cur;
+    }
+  }
+
+  // Hydrate form controls if user is not actively editing
+  if (document.activeElement?.tagName !== "INPUT" && document.activeElement?.tagName !== "SELECT") {
+    if (st.source_type) el.cfgSourceType.value = st.source_type;
+    if (st.active_detector) el.cfgDetector.value = st.active_detector;
+    if (typeof st.loop === "boolean") el.cfgLoop.checked = st.loop;
+    if (st.keyframe_interval) {
+      el.cfgKeyframe.value = st.keyframe_interval;
+      el.valKeyframe.textContent = `${st.keyframe_interval} frames`;
+    }
+    if (st.home_name) el.cfgHomeName.value = st.home_name;
+    if (st.away_name) el.cfgAwayName.value = st.away_name;
+    if (Array.isArray(st.src_corners) && st.src_corners.length === 4) {
+      writeCorners(st.src_corners);
+    }
+    updateSourceFieldsVisibility();
+  }
+
+  if (st.last_error) {
+    setBanner(`Worker note: ${st.last_error}`, "err");
+  }
+}
+
+async function fetchPublicStatus() {
+  try {
+    const resp = await fetch(`${HTTP_BASE}/cv/status`);
+    if (resp.ok) {
+      const data = await resp.json();
+      applyStatusSnapshot(data);
+    }
+  } catch {
+    el.pillWorker.textContent = "STATUS UNREACHABLE";
+    el.pillWorker.className = "badge-pill";
+  }
+}
+
+function connectCvStream() {
+  if (streamWs) {
+    try { streamWs.close(); } catch {}
+  }
+  streamBridge.reset();
+  streamWs = new WebSocket(`${WS_BASE}/ws?mode=cv`);
+  streamWs.onmessage = (evt) => {
+    try {
+      const data = JSON.parse(evt.data);
+      const tSec = Number(data.t_sec ?? 0);
+      streamBridge.pushSnapshot(tSec, data.ball, data.players || []);
+      el.homeName.textContent = data.home_name || "CV HOME";
+      el.awayName.textContent = data.away_name || "CV AWAY";
+      const homeCnt = (data.players || []).filter((p) => p.team === "home").length;
+      const awayCnt = (data.players || []).filter((p) => p.team === "away").length;
+      el.homePlayersMeta.textContent = `${homeCnt} Players`;
+      el.awayPlayersMeta.textContent = `${awayCnt} Players`;
+      el.scoreDigits.textContent = `${data.score?.home ?? 0} - ${data.score?.away ?? 0}`;
+      const m = String(data.minute ?? Math.floor(tSec / 60)).padStart(2, "0");
+      const s = String(data.second ?? Math.floor(tSec) % 60).padStart(2, "0");
+      el.matchClock.textContent = `${data.period || "1H"} · ${m}:${s}`;
+
+      if (data.cv_meta) {
+        if (data.cv_meta.detector_engine) el.valDetector.textContent = data.cv_meta.detector_engine;
+        if (data.cv_meta.proc_ms !== undefined) el.valProcMs.textContent = `${Number(data.cv_meta.proc_ms).toFixed(2)} ms`;
+        if (data.cv_meta.cpu_savings_pct !== undefined) el.valSavings.textContent = `${Number(data.cv_meta.cpu_savings_pct).toFixed(1)}%`;
+      }
+    } catch {}
+  };
+  streamWs.onclose = () => {
+    setTimeout(connectCvStream, 2500);
+  };
+}
+
+function openControlChannel(token) {
+  return new Promise((resolve, reject) => {
+    if (!token) {
+      reject(new Error("Missing admin token"));
+      return;
+    }
+    if (controlWs && controlWs.readyState === WebSocket.OPEN && controlAuthed) {
+      resolve(controlWs);
+      return;
+    }
+    if (controlWs) {
+      try { controlWs.close(); } catch {}
+    }
+    controlAuthed = false;
+    const ws = new WebSocket(`${WS_BASE}/ws/cv-control`);
+    let settled = false;
+
+    ws.onopen = () => {
+      ws.send(JSON.stringify({ type: "auth", token }));
+    };
+
+    ws.onmessage = (evt) => {
+      let msg = null;
+      try { msg = JSON.parse(evt.data); } catch { return; }
+      if (!settled) {
+        settled = true;
+        if (msg && msg.ok && msg.authenticated) {
+          controlWs = ws;
+          controlAuthed = true;
+          sessionStorage.setItem(SESSION_TOKEN_KEY, token);
+          el.btnLock.style.display = "inline-flex";
+          if (msg.status) applyStatusSnapshot(msg.status);
+          setBanner("Authenticated. Live CV control unlocked.", "ok");
+          resolve(ws);
+        } else {
+          ws.close();
+          sessionStorage.removeItem(SESSION_TOKEN_KEY);
+          setBanner(msg?.error || "Authentication rejected (401).", "err");
+          reject(new Error(msg?.error || "Unauthorized"));
+        }
+        return;
+      }
+      if (msg?.status) applyStatusSnapshot(msg.status);
+      if (msg?.ok) {
+        setBanner("Configuration hot-swapped on live CV worker.", "ok");
+      } else if (msg?.error) {
+        setBanner(`Rejected (${msg.code || 400}): ${msg.error}`, "err");
+      }
+    };
+
+    ws.onerror = () => {
+      if (!settled) {
+        settled = true;
+        reject(new Error("Control WebSocket error"));
+      }
+    };
+
+    ws.onclose = () => {
+      controlAuthed = false;
+      if (!settled) {
+        settled = true;
+        reject(new Error("Control WebSocket closed"));
+      }
+    };
+  });
+}
+
+async function sendControlCmd(payload) {
+  const token = el.adminTokenInput.value.trim() || sessionStorage.getItem(SESSION_TOKEN_KEY) || "";
+  if (!token) {
+    setBanner("Please enter your CV_INGEST_TOKEN first.", "err");
+    return;
+  }
+  try {
+    const ws = await openControlChannel(token);
+    ws.send(JSON.stringify(payload));
+  } catch (err) {
+    setBanner(err.message || "Control command failed", "err");
+  }
+}
+
+function renderLoop(now) {
+  const dt = Math.min(0.08, Math.max(0.001, (now - lastFrameTime) / 1000));
+  lastFrameTime = now;
+
+  const smooth = streamBridge.sample(dt);
+  if (smooth) {
+    const werr = evaluatePitchTelemetry(smooth.ball, smooth.players, prevMomentum);
+    prevMomentum = werr.pressure_home - werr.pressure_away;
+    el.valRegimePlayers.textContent = `${smooth.players.length} · τ≡${werr.regime_mod9}`;
+    el.valRegimePlayers.className = `metric-value regime-${werr.regime_mod9}`;
+    renderer.render({ ball: smooth.ball, players: smooth.players, werr });
+  } else {
+    renderer.render({ ball: { x: 50, y: 50 }, players: [], werr: evaluatePitchTelemetry({ x: 50, y: 50 }, [], 0) });
+  }
+  requestAnimationFrame(renderLoop);
+}
+
+// Event Wiring
+document.getElementById("btnCam2d").onclick = () => {
+  renderer.setCamera("2d");
+  document.getElementById("btnCam2d").classList.add("active");
+  document.getElementById("btnCam25d").classList.remove("active");
+};
+document.getElementById("btnCam25d").onclick = () => {
+  renderer.setCamera("2.5d");
+  document.getElementById("btnCam25d").classList.add("active");
+  document.getElementById("btnCam2d").classList.remove("active");
+};
+document.getElementById("btnRadar").onclick = (e) => {
+  const next = !renderer.options.showRadar;
+  renderer.setOption("showRadar", next);
+  e.target.classList.toggle("active", next);
+};
+document.getElementById("btnLang").onclick = () => {
+  lang = lang === "en" ? "tr" : "en";
+  const t = I18N[lang];
+  document.getElementById("cvTitleText").textContent = t.title;
+  document.getElementById("cvSubtitleText").textContent = t.sub;
+  document.getElementById("lblStudioTitle").textContent = t.studioTitle;
+  document.getElementById("lblAuthTitle").textContent = t.authTitle;
+  document.getElementById("lblSourceSection").textContent = t.srcSec;
+  document.getElementById("lblEngineSection").textContent = t.engSec;
+  document.getElementById("lblLoop").textContent = t.loop;
+  document.getElementById("lblKeyframe").textContent = t.kf;
+  document.getElementById("lblHomography").textContent = t.homog;
+  el.btnApplyConfig.textContent = t.apply;
+  el.btnRestartStream.textContent = t.restart;
+  el.btnUnlock.textContent = t.unlock;
+  el.btnLock.textContent = t.lock;
+  document.getElementById("lnkTracker").textContent = t.tracker;
+};
+
+el.cfgSourceType.onchange = updateSourceFieldsVisibility;
+el.cfgKeyframe.oninput = () => {
+  el.valKeyframe.textContent = `${el.cfgKeyframe.value} frames`;
+};
+cornerInputs.forEach((pair) => {
+  pair.x.oninput = updateHomographySvg;
+  pair.y.oninput = updateHomographySvg;
+});
+el.btnResetCorners.onclick = () => writeCorners(DEFAULT_CORNERS);
+
+el.btnUnlock.onclick = () => {
+  openControlChannel(el.adminTokenInput.value.trim()).catch(() => {});
+};
+
+el.btnLock.onclick = () => {
+  sessionStorage.removeItem(SESSION_TOKEN_KEY);
+  el.adminTokenInput.value = "";
+  el.btnLock.style.display = "none";
+  controlAuthed = false;
+  if (controlWs) {
+    try { controlWs.close(); } catch {}
+    controlWs = null;
+  }
+  setBanner(I18N[lang].bannerDefault);
+};
+
+el.btnApplyConfig.onclick = () => {
+  const cfg = {
+    source_type: el.cfgSourceType.value,
+    video_name: el.cfgVideoName.value || "sample_broadcast.mp4",
+    stream_url: el.cfgStreamUrl.value.trim(),
+    loop: Boolean(el.cfgLoop.checked),
+    detector: el.cfgDetector.value,
+    keyframe_interval: Number(el.cfgKeyframe.value) || 5,
+    src_corners: readCorners(),
+    home_name: el.cfgHomeName.value.trim() || "CV HOME",
+    away_name: el.cfgAwayName.value.trim() || "CV AWAY",
+  };
+  sendControlCmd({ cmd: "update_config", config: cfg });
+};
+
+el.btnRestartStream.onclick = () => {
+  sendControlCmd({ cmd: "restart_stream" });
+};
+
+// Boot
+const savedTok = sessionStorage.getItem(SESSION_TOKEN_KEY);
+if (savedTok) {
+  el.adminTokenInput.value = savedTok;
+  openControlChannel(savedTok).catch(() => {});
+}
+updateSourceFieldsVisibility();
+updateHomographySvg();
+fetchPublicStatus();
+setInterval(fetchPublicStatus, 5000);
+connectCvStream();
+requestAnimationFrame(renderLoop);

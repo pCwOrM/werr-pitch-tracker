@@ -5,9 +5,9 @@ import {
   evaluatePitchTelemetry,
   regimeLabel,
   synthesizeTacticalPlayers,
-} from "../src/werr_pitch_kernel.js?v=20261203d";
-import { PitchRenderer } from "../src/pitch_renderer.js?v=20261203d";
-import { MatchSimulator } from "../src/match_simulator.js?v=20261203d";
+} from "../src/werr_pitch_kernel.js?v=20261203e";
+import { PitchRenderer } from "../src/pitch_renderer.js?v=20261203e";
+import { MatchSimulator } from "../src/match_simulator.js?v=20261203e";
 
 /**
  * <werr-pitch-tracker

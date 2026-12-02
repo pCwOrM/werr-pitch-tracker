@@ -15,6 +15,10 @@ Authenticated Publisher Endpoint:
 HTTP Endpoints:
   - GET /health
   - GET /fixtures?provider=all|sportmonks|apifootball (180s in-memory cache)
+  - GET /cv/status (OPSEC-safe Phase 3 CV status)
+
+Authenticated Control Endpoint:
+  - /ws/cv-control (first-frame Bearer token auth, relays validated config to CV worker)
 """
 
 from __future__ import annotations
@@ -22,15 +26,22 @@ from __future__ import annotations
 import asyncio
 import hmac
 import http
+import ipaddress
 import json
 import math
 import os
+import re
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, urlparse
 
-import websockets
+try:
+    import websockets
+    _WS_CLOSED_EXC: Any = websockets.ConnectionClosed
+except ImportError:
+    websockets = None  # type: ignore
+    _WS_CLOSED_EXC = tuple()
 
 from backend.adapters.kloppy_adapter import load_pitchstream_json
 from backend.adapters.live_feed_adapter import (
@@ -60,6 +71,33 @@ _CV_LIVE_STATE: Dict[str, Any] = {
     "frames_received": 0,
 }
 
+_CV_PUBLISHER_WS: Optional[Any] = None
+
+DEFAULT_SRC_CORNERS = [[110.0, 68.0], [530.0, 68.0], [610.0, 332.0], [30.0, 332.0]]
+
+_CV_STATUS: Dict[str, Any] = {
+    "connected": False,
+    "active_detector": "opencv_fast",
+    "yolo_ready": False,
+    "source_type": "sample",
+    "video_name": "sample_broadcast.mp4",
+    "stream_url_masked": "",
+    "loop": True,
+    "keyframe_interval": 5,
+    "src_corners": DEFAULT_SRC_CORNERS,
+    "available_videos": ["sample_broadcast.mp4"],
+    "home_name": "CV HOME",
+    "away_name": "CV AWAY",
+    "proc_ms": 0.0,
+    "cpu_savings_pct": 0.0,
+    "players_detected": 0,
+    "last_error": "",
+    "updated_at": 0.0,
+}
+
+_SAFE_VIDEO_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+\.(mp4|mkv|mov|avi)$", re.IGNORECASE)
+_ALLOWED_STREAM_SCHEMES = ("rtsp", "rtsps", "https", "http")
+
 
 def load_dotenv_file(env_path: Path) -> None:
     if not env_path.exists():
@@ -87,6 +125,140 @@ def verify_ingest_bearer(auth_header: Optional[str], expected_token: Optional[st
     if len(parts) != 2 or parts[0].lower() != "bearer":
         return False
     return hmac.compare_digest(parts[1].strip(), expected)
+
+
+def _mask_stream_url(url: str) -> str:
+    if not url:
+        return ""
+    try:
+        p = urlparse(url)
+        host = p.hostname or ""
+        port = f":{p.port}" if p.port else ""
+        auth = "***@" if (p.username or p.password) else ""
+        return f"{p.scheme}://{auth}{host}{port}{p.path or ''}"
+    except Exception:
+        return ""
+
+
+def _is_forbidden_host(host: str) -> bool:
+    h = (host or "").strip().lower().rstrip(".")
+    if not h or h in ("localhost", "0.0.0.0", "::", "::1") or h.endswith(".local") or h.endswith(".internal"):
+        return True
+    try:
+        ip = ipaddress.ip_address(h)
+        return (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_reserved
+            or ip.is_multicast
+            or ip.is_unspecified
+        )
+    except ValueError:
+        return False
+
+
+def validate_cv_config(cfg: Any) -> Tuple[bool, Any]:
+    """Validate and sanitize CV studio configuration against SSRF and path traversal."""
+    if not isinstance(cfg, dict):
+        return False, "Config must be a JSON object"
+
+    detector = str(cfg.get("detector", "opencv_fast")).strip().lower()
+    if detector not in ("opencv_fast", "openvino_yolo"):
+        return False, "detector must be 'opencv_fast' or 'openvino_yolo'"
+
+    source_type = str(cfg.get("source_type", "sample")).strip().lower()
+    if source_type not in ("sample", "local_file", "rtsp"):
+        return False, "source_type must be 'sample', 'local_file', or 'rtsp'"
+
+    video_name = str(cfg.get("video_name", "sample_broadcast.mp4")).strip()
+    if source_type == "sample":
+        video_name = "sample_broadcast.mp4"
+    elif source_type == "local_file":
+        if not _SAFE_VIDEO_NAME_RE.match(video_name) or ".." in video_name:
+            return False, "Invalid video_name (must match ^[A-Za-z0-9._-]+\\.(mp4|mkv|mov|avi)$)"
+
+    stream_url = str(cfg.get("stream_url", "")).strip()
+    if source_type == "rtsp":
+        if not stream_url or len(stream_url) > 512:
+            return False, "stream_url is required (max 512 chars) for rtsp source_type"
+        if any(ch.isspace() or ord(ch) < 32 for ch in stream_url):
+            return False, "stream_url contains invalid whitespace or control characters"
+        parsed = urlparse(stream_url)
+        if parsed.scheme.lower() not in _ALLOWED_STREAM_SCHEMES:
+            return False, "stream_url scheme must be rtsp, rtsps, https, or http"
+        if not parsed.hostname or _is_forbidden_host(parsed.hostname):
+            return False, "stream_url points to a forbidden/private/loopback host"
+    else:
+        stream_url = ""
+
+    loop_val = cfg.get("loop", True)
+    if not isinstance(loop_val, bool):
+        return False, "loop must be a boolean"
+
+    try:
+        kf = int(cfg.get("keyframe_interval", 5))
+    except (TypeError, ValueError):
+        return False, "keyframe_interval must be an integer"
+    if not (1 <= kf <= 15):
+        return False, "keyframe_interval must be between 1 and 15"
+
+    raw_corners = cfg.get("src_corners", DEFAULT_SRC_CORNERS)
+    if not isinstance(raw_corners, list) or len(raw_corners) != 4:
+        return False, "src_corners must be a list of 4 [x, y] pairs"
+    clean_corners: List[List[float]] = []
+    for pt in raw_corners:
+        if not isinstance(pt, (list, tuple)) or len(pt) != 2:
+            return False, "Each corner in src_corners must be [x, y]"
+        try:
+            cx = float(pt[0])
+            cy = float(pt[1])
+        except (TypeError, ValueError):
+            return False, "Corner coordinates must be numeric"
+        if not (math.isfinite(cx) and math.isfinite(cy) and 0.0 <= cx <= 640.0 and 0.0 <= cy <= 360.0):
+            return False, "Corner coordinates must be within [0..640, 0..360]"
+        clean_corners.append([round(cx, 1), round(cy, 1)])
+
+    home_name = re.sub(r"[\x00-\x1f<>]", "", str(cfg.get("home_name", "CV HOME")).strip())[:24] or "CV HOME"
+    away_name = re.sub(r"[\x00-\x1f<>]", "", str(cfg.get("away_name", "CV AWAY")).strip())[:24] or "CV AWAY"
+
+    return True, {
+        "detector": detector,
+        "source_type": source_type,
+        "video_name": video_name,
+        "stream_url": stream_url,
+        "loop": loop_val,
+        "keyframe_interval": kf,
+        "src_corners": clean_corners,
+        "home_name": home_name,
+        "away_name": away_name,
+    }
+
+
+def cv_status_payload() -> Dict[str, Any]:
+    now = time.time()
+    recent_frame = _CV_LIVE_STATE["frame"] is not None and (now - _CV_LIVE_STATE["updated_at"]) <= 5.0
+    connected = bool(_CV_PUBLISHER_WS is not None or recent_frame)
+    return {
+        "connected": connected,
+        "active_detector": _CV_STATUS["active_detector"],
+        "yolo_ready": bool(_CV_STATUS["yolo_ready"]),
+        "source_type": _CV_STATUS["source_type"],
+        "video_name": _CV_STATUS["video_name"],
+        "stream_url_masked": _CV_STATUS["stream_url_masked"],
+        "loop": bool(_CV_STATUS["loop"]),
+        "keyframe_interval": int(_CV_STATUS["keyframe_interval"]),
+        "src_corners": _CV_STATUS["src_corners"],
+        "available_videos": list(_CV_STATUS["available_videos"]),
+        "home_name": _CV_STATUS["home_name"],
+        "away_name": _CV_STATUS["away_name"],
+        "proc_ms": round(float(_CV_STATUS["proc_ms"]), 2),
+        "cpu_savings_pct": round(float(_CV_STATUS["cpu_savings_pct"]), 2),
+        "players_detected": int(_CV_STATUS["players_detected"]),
+        "frames_received": int(_CV_LIVE_STATE["frames_received"]),
+        "last_error": _CV_STATUS["last_error"],
+        "updated_at": round(float(_CV_STATUS["updated_at"]), 3),
+    }
 
 
 def health_payload() -> Dict[str, Any]:
@@ -161,6 +333,8 @@ def _process_request_v12(path: str, request_headers: Any):
     if parsed.path == "/fixtures":
         prov = (parse_qs(parsed.query).get("provider", ["all"])[0] or "all").lower()
         return _http_json_response_v12(get_cached_fixtures(prov))
+    if parsed.path == "/cv/status":
+        return _http_json_response_v12(cv_status_payload())
     return None
 
 
@@ -177,14 +351,24 @@ def _process_request_v14(connection: Any, request: Any):
         resp.headers["Content-Type"] = "application/json"
         resp.headers["Access-Control-Allow-Origin"] = "*"
         return resp
+    if parsed.path == "/cv/status":
+        resp = connection.respond(http.HTTPStatus.OK, json.dumps(cv_status_payload()))
+        resp.headers["Content-Type"] = "application/json"
+        resp.headers["Access-Control-Allow-Origin"] = "*"
+        return resp
     return None
 
 
 async def handle_cv_ingest(websocket: Any) -> None:
+    global _CV_PUBLISHER_WS
     auth_hdr = _extract_auth_header(websocket)
     if not verify_ingest_bearer(auth_hdr):
         await websocket.close(code=4001, reason="Unauthorized")
         return
+
+    _CV_PUBLISHER_WS = websocket
+    _CV_STATUS["connected"] = True
+    _CV_STATUS["updated_at"] = time.time()
 
     integrity = FeedIntegrityFilter()
     match_rv = MatchStateMachine()
@@ -206,7 +390,33 @@ async def handle_cv_ingest(websocket: Any) -> None:
             except Exception:
                 continue
 
-            if not isinstance(data, dict) or not isinstance(data.get("ball"), dict):
+            if not isinstance(data, dict):
+                continue
+
+            if data.get("type") == "cv_status":
+                vids = data.get("available_videos", [])
+                safe_vids = [Path(str(v)).name for v in vids if _SAFE_VIDEO_NAME_RE.match(Path(str(v)).name)][:50] if isinstance(vids, list) else ["sample_broadcast.mp4"]
+                _CV_STATUS.update({
+                    "connected": True,
+                    "active_detector": str(data.get("active_detector", _CV_STATUS["active_detector"])),
+                    "yolo_ready": bool(data.get("yolo_ready", _CV_STATUS["yolo_ready"])),
+                    "source_type": str(data.get("source_type", _CV_STATUS["source_type"])),
+                    "video_name": Path(str(data.get("video_name", _CV_STATUS["video_name"]))).name,
+                    "stream_url_masked": _mask_stream_url(str(data.get("stream_url", ""))),
+                    "loop": bool(data.get("loop", _CV_STATUS["loop"])),
+                    "keyframe_interval": int(data.get("keyframe_interval", _CV_STATUS["keyframe_interval"])),
+                    "src_corners": data.get("src_corners", _CV_STATUS["src_corners"]),
+                    "available_videos": safe_vids or ["sample_broadcast.mp4"],
+                    "home_name": str(data.get("home_name", _CV_STATUS["home_name"]))[:24],
+                    "away_name": str(data.get("away_name", _CV_STATUS["away_name"]))[:24],
+                    "proc_ms": float(data.get("proc_ms", _CV_STATUS["proc_ms"])),
+                    "cpu_savings_pct": float(data.get("cpu_savings_pct", _CV_STATUS["cpu_savings_pct"])),
+                    "last_error": str(data.get("last_error", ""))[:200],
+                    "updated_at": time.time(),
+                })
+                continue
+
+            if not isinstance(data.get("ball"), dict):
                 continue
 
             t_sec = float(data.get("t_sec", time.time()))
@@ -224,13 +434,24 @@ async def handle_cv_ingest(websocket: Any) -> None:
             werr["integrity_ok"] = clean["integrity_ok"]
             prev_mom = werr["pressure_home"] - werr["pressure_away"]
 
+            cv_meta = data.get("cv_meta", {}) if isinstance(data.get("cv_meta"), dict) else {}
+            if cv_meta:
+                if "detector_engine" in cv_meta:
+                    _CV_STATUS["active_detector"] = str(cv_meta["detector_engine"])
+                if "proc_ms" in cv_meta:
+                    _CV_STATUS["proc_ms"] = float(cv_meta["proc_ms"])
+                if "cpu_savings_pct" in cv_meta:
+                    _CV_STATUS["cpu_savings_pct"] = float(cv_meta["cpu_savings_pct"])
+            _CV_STATUS["players_detected"] = len(players[:24])
+            _CV_STATUS["updated_at"] = time.time()
+
             snap = match_rv.snapshot()
             _CV_LIVE_STATE["frame"] = {
                 "version": "1.0",
-                "match_id": str(data.get("match_id", "WERR-CV-PCWRM")),
+                "match_id": str(data.get("match_id", "WERR-CV-LIVE")),
                 "home_name": str(data.get("home_name", "CV HOME")),
                 "away_name": str(data.get("away_name", "CV AWAY")),
-                "source_mode": "cv:pcworm",
+                "source_mode": "cv:vision",
                 "t_sec": clean["t_sec"],
                 "period": str(data.get("period", "1H")),
                 "minute": int(data.get("minute", snap["minute"])),
@@ -246,12 +467,82 @@ async def handle_cv_ingest(websocket: Any) -> None:
                 },
                 "players": players[:24],
                 "events": data.get("events", [])[:4] if isinstance(data.get("events"), list) else [],
-                "cv_meta": data.get("cv_meta", {}),
+                "cv_meta": cv_meta,
                 "werr": werr,
             }
             _CV_LIVE_STATE["updated_at"] = time.time()
             _CV_LIVE_STATE["frames_received"] += 1
-    except websockets.ConnectionClosed:
+    except _WS_CLOSED_EXC:
+        return
+    finally:
+        if _CV_PUBLISHER_WS is websocket:
+            _CV_PUBLISHER_WS = None
+            _CV_STATUS["connected"] = False
+
+
+async def handle_cv_control(websocket: Any) -> None:
+    """Authenticated WebSocket admin control channel for Phase 3 CV Vision Studio."""
+    try:
+        raw_auth = await asyncio.wait_for(websocket.recv(), timeout=5.0)
+        auth_msg = json.loads(raw_auth if isinstance(raw_auth, str) else raw_auth.decode("utf-8", errors="ignore"))
+    except Exception:
+        await websocket.send(json.dumps({"ok": False, "code": 401, "error": "Auth timeout or invalid JSON"}))
+        await websocket.close(code=4001, reason="Unauthorized")
+        return
+
+    token = str(auth_msg.get("token", "")).strip() if isinstance(auth_msg, dict) else ""
+    if not isinstance(auth_msg, dict) or auth_msg.get("type") != "auth" or not verify_ingest_bearer(f"Bearer {token}"):
+        await websocket.send(json.dumps({"ok": False, "code": 401, "error": "Unauthorized"}))
+        await websocket.close(code=4001, reason="Unauthorized")
+        return
+
+    await websocket.send(json.dumps({"ok": True, "authenticated": True, "status": cv_status_payload()}))
+
+    try:
+        async for raw_msg in websocket:
+            text = raw_msg if isinstance(raw_msg, str) else raw_msg.decode("utf-8", errors="ignore")
+            try:
+                msg = json.loads(text)
+            except Exception:
+                await websocket.send(json.dumps({"ok": False, "code": 400, "error": "Invalid JSON"}))
+                continue
+
+            if not isinstance(msg, dict):
+                await websocket.send(json.dumps({"ok": False, "code": 400, "error": "Payload must be an object"}))
+                continue
+
+            cmd = str(msg.get("cmd", "")).strip()
+            if cmd == "get_status":
+                await websocket.send(json.dumps({"ok": True, "status": cv_status_payload()}))
+            elif cmd == "update_config":
+                ok, result = validate_cv_config(msg.get("config"))
+                if not ok:
+                    await websocket.send(json.dumps({"ok": False, "code": 400, "error": result}))
+                    continue
+                if _CV_PUBLISHER_WS is None:
+                    await websocket.send(json.dumps({"ok": False, "code": 503, "error": "CV worker offline"}))
+                    continue
+                try:
+                    await _CV_PUBLISHER_WS.send(json.dumps({"cmd": "update_config", "config": result}, separators=(",", ":")))
+                except Exception:
+                    await websocket.send(json.dumps({"ok": False, "code": 503, "error": "CV worker disconnected"}))
+                    continue
+                await asyncio.sleep(0.4)
+                await websocket.send(json.dumps({"ok": True, "applied": result, "status": cv_status_payload()}))
+            elif cmd == "restart_stream":
+                if _CV_PUBLISHER_WS is None:
+                    await websocket.send(json.dumps({"ok": False, "code": 503, "error": "CV worker offline"}))
+                    continue
+                try:
+                    await _CV_PUBLISHER_WS.send(json.dumps({"cmd": "restart_stream"}, separators=(",", ":")))
+                except Exception:
+                    await websocket.send(json.dumps({"ok": False, "code": 503, "error": "CV worker disconnected"}))
+                    continue
+                await asyncio.sleep(0.3)
+                await websocket.send(json.dumps({"ok": True, "restarted": True, "status": cv_status_payload()}))
+            else:
+                await websocket.send(json.dumps({"ok": False, "code": 400, "error": "Unknown command"}))
+    except _WS_CLOSED_EXC:
         return
 
 
@@ -261,6 +552,9 @@ async def stream_handler(websocket: Any, legacy_path: Optional[str] = None) -> N
 
     if parsed.path == "/ws/ingest":
         await handle_cv_ingest(websocket)
+        return
+    if parsed.path == "/ws/cv-control":
+        await handle_cv_control(websocket)
         return
 
     qs = parse_qs(parsed.query)
@@ -445,7 +739,7 @@ async def stream_handler(websocket: Any, legacy_path: Optional[str] = None) -> N
                 poll_tick += 1
                 await asyncio.sleep(0.1)
 
-    except websockets.ConnectionClosed:
+    except _WS_CLOSED_EXC:
         return
 
 

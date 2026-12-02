@@ -90,6 +90,38 @@ class TestWerrPitchKernel(unittest.TestCase):
         self.assertFalse(verify_ingest_bearer(None, "secret_tok_123"))
         self.assertFalse(verify_ingest_bearer("Bearer anything", ""))
 
+    def test_validate_cv_config_security_and_bounds(self):
+        from backend.ws_server import validate_cv_config
+
+        ok, cfg = validate_cv_config({
+            "detector": "openvino_yolo",
+            "source_type": "local_file",
+            "video_name": "high_press_derby.mp4",
+            "loop": True,
+            "keyframe_interval": 6,
+            "src_corners": [[100, 60], [540, 60], [620, 340], [20, 340]],
+        })
+        self.assertTrue(ok, cfg)
+        self.assertEqual(cfg["detector"], "openvino_yolo")
+
+        # Reject path traversal
+        ok, _ = validate_cv_config({"source_type": "local_file", "video_name": "../../etc/passwd"})
+        self.assertFalse(ok)
+
+        # Reject SSRF / loopback
+        ok, _ = validate_cv_config({"source_type": "rtsp", "stream_url": "http://127.0.0.1:8765/health"})
+        self.assertFalse(ok)
+        ok, _ = validate_cv_config({"source_type": "rtsp", "stream_url": "rtsp://10.0.0.5/live"})
+        self.assertFalse(ok)
+
+        # Reject invalid detector and out-of-range corners/interval
+        ok, _ = validate_cv_config({"detector": "rm_rf_detector"})
+        self.assertFalse(ok)
+        ok, _ = validate_cv_config({"keyframe_interval": 99})
+        self.assertFalse(ok)
+        ok, _ = validate_cv_config({"src_corners": [[900, 10], [500, 60], [600, 330], [30, 330]]})
+        self.assertFalse(ok)
+
 
 if __name__ == "__main__":
     unittest.main()
