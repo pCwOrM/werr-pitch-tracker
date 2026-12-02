@@ -8,8 +8,19 @@ import { PitchRenderer } from "../src/pitch_renderer.js";
 import { MatchSimulator } from "../src/match_simulator.js";
 
 /**
- * <werr-pitch-tracker mode="compact|full" ws-url="..." lang="en|tr" home="WERR FC" away="ATLETI LAB">
- * Self-contained Shadow DOM White-Label Web Component.
+ * <werr-pitch-tracker
+ *   mode="full|compact"
+ *   camera="2d|2.5d"
+ *   theme="dark|light"
+ *   lang="en|tr"
+ *   ws-url="wss://tracker-ws.werr.io/ws"
+ *   source="synthetic|cv|live"
+ *   fixture-picker="true|false"
+ *   home="WERR FC"
+ *   away="ATLETI LAB">
+ * </werr-pitch-tracker>
+ *
+ * Self-contained Shadow DOM White-Label B2B Web Component.
  */
 export class WerrPitchTrackerElement extends HTMLElement {
   constructor() {
@@ -20,43 +31,88 @@ export class WerrPitchTrackerElement extends HTMLElement {
   }
 
   connectedCallback() {
-    const mode = this.getAttribute("mode") || "full";
-    const wsUrl = this.getAttribute("ws-url") || "";
-    const lang = this.getAttribute("lang") || "en";
-    const home = this.getAttribute("home") || "WERR FC";
-    const away = this.getAttribute("away") || "ATLETI LAB";
+    const mode = (this.getAttribute("mode") || "full").toLowerCase();
+    const initialCam = (this.getAttribute("camera") || "2d").toLowerCase() === "2.5d" ? "2.5d" : "2d";
+    const theme = (this.getAttribute("theme") || "dark").toLowerCase() === "light" ? "light" : "dark";
+    const lang = (this.getAttribute("lang") || "en").toLowerCase() === "tr" ? "tr" : "en";
+    const wsBaseUrl = this.getAttribute("ws-url") || "wss://tracker-ws.werr.io/ws";
+    const initialSource = (this.getAttribute("source") || "synthetic").toLowerCase();
+    const pickerAttr = this.getAttribute("fixture-picker");
+    const showPicker = pickerAttr !== null ? pickerAttr !== "false" : mode !== "compact";
+    const initHome = this.getAttribute("home") || "WERR FC";
+    const initAway = this.getAttribute("away") || "ATLETI LAB";
+
+    const isLight = theme === "light";
+    const bgWrap = isLight ? "#ffffff" : "#0d1422";
+    const bgCard = isLight ? "#f1f5f9" : "#121b2d";
+    const border = isLight ? "#cbd5e1" : "#1e2c45";
+    const textMain = isLight ? "#0f172a" : "#e6edf7";
+    const textMuted = isLight ? "#475569" : "#8a9bb8";
 
     this.shadowRoot.innerHTML = `
       <style>
-        :host { display: block; font-family: Inter, system-ui, sans-serif; color: #e6edf7; }
-        .wrap { background: #0d1422; border: 1px solid #1e2c45; border-radius: 12px; padding: 12px; }
-        .hdr { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 13px; font-weight: 700; }
-        .score { font-family: monospace; font-size: 15px; background: #121b2d; padding: 3px 10px; border-radius: 999px; border: 1px solid #1e2c45; }
-        .pitch { position: relative; width: 100%; aspect-ratio: 105 / 68; border-radius: 8px; overflow: hidden; border: 1px solid #1e2c45; }
+        :host { display: block; font-family: Inter, system-ui, sans-serif; color: ${textMain}; }
+        .wrap { background: ${bgWrap}; border: 1px solid ${border}; border-radius: 12px; padding: 12px; box-shadow: 0 8px 24px rgba(0,0,0,0.18); }
+        .toolbar { display: ${showPicker ? "flex" : "none"}; gap: 6px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
+        select, button {
+          background: ${bgCard}; color: ${textMain}; border: 1px solid ${border};
+          border-radius: 7px; padding: 5px 8px; font-size: 11.5px; font-weight: 600; cursor: pointer;
+        }
+        select { flex: 1; min-width: 150px; }
+        button:hover { border-color: #06b6d4; }
+        .hdr { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 13px; font-weight: 700; gap: 8px; }
+        .teams { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .score { font-family: monospace; font-size: 14px; background: ${bgCard}; padding: 3px 10px; border-radius: 999px; border: 1px solid ${border}; white-space: nowrap; }
+        .pitch { position: relative; width: 100%; aspect-ratio: 105 / 68; border-radius: 8px; overflow: hidden; border: 1px solid ${border}; }
         canvas { width: 100%; height: 100%; display: block; }
-        .ftr { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; font-size: 11px; color: #8a9bb8; font-family: monospace; }
+        .mom { margin-top: 8px; height: 6px; border-radius: 999px; background: ${bgCard}; overflow: hidden; display: ${mode === "compact" ? "none" : "flex"}; }
+        .mom-h { background: #3b82f6; transition: width 0.2s ease; }
+        .mom-a { background: #ef4444; transition: width 0.2s ease; }
+        .ftr { display: ${mode === "compact" ? "none" : "flex"}; justify-content: space-between; align-items: center; margin-top: 8px; font-size: 11px; color: ${textMuted}; font-family: monospace; gap: 8px; flex-wrap: wrap; }
         .badge { padding: 2px 7px; border-radius: 6px; background: rgba(16,185,129,0.14); color: #10b981; font-weight: 700; }
+        .badge.r6 { background: rgba(245,158,11,0.16); color: #f59e0b; }
+        .badge.r0 { background: rgba(244,63,94,0.16); color: #f43f5e; }
       </style>
       <div class="wrap">
+        <div class="toolbar">
+          <select id="srcSel" aria-label="Match Source">
+            <option value="synthetic">${lang === "tr" ? "Sentetik 20 Hz Maç" : "Synthetic 20 Hz Match"}</option>
+            <option value="cv">${lang === "tr" ? "Faz 3 CV (pcworm Canlı)" : "Phase 3 CV (pcworm Live)"}</option>
+          </select>
+          <button id="btnLoad" title="Load Live Fixtures">${lang === "tr" ? "Canlı Maçlar" : "Live Matches"}</button>
+          <button id="btnCam">${initialCam === "2.5d" ? "2.5D" : "2D"}</button>
+        </div>
         <div class="hdr">
-          <span>${home} vs ${away}</span>
+          <span class="teams" id="teams">${initHome} vs ${initAway}</span>
           <span class="score" id="score">0 - 0 · 00:00</span>
         </div>
         <div class="pitch"><canvas id="c"></canvas></div>
-        <div class="ftr" style="${mode === "compact" ? "display:none" : ""}">
-          <span class="badge" id="regime">LAMINAR (τ≡3)</span>
-          <span id="meta">WERR O(1) · 0.1 ms</span>
+        <div class="mom">
+          <div class="mom-h" id="momH" style="width:50%;"></div>
+          <div class="mom-a" id="momA" style="width:50%;"></div>
+        </div>
+        <div class="ftr">
+          <span class="badge" id="regime">${regimeLabel(3, lang)}</span>
+          <span id="meta">WERR O(1) · 0.10 ms</span>
         </div>
       </div>
     `;
 
     const canvas = this.shadowRoot.getElementById("c");
+    const teamsEl = this.shadowRoot.getElementById("teams");
     const scoreEl = this.shadowRoot.getElementById("score");
     const regimeEl = this.shadowRoot.getElementById("regime");
     const metaEl = this.shadowRoot.getElementById("meta");
+    const momH = this.shadowRoot.getElementById("momH");
+    const momA = this.shadowRoot.getElementById("momA");
+    const srcSel = this.shadowRoot.getElementById("srcSel");
+    const btnLoad = this.shadowRoot.getElementById("btnLoad");
+    const btnCam = this.shadowRoot.getElementById("btnCam");
 
     const renderer = new PitchRenderer(canvas);
-    if (mode === "2.5d") renderer.setMode("2.5d");
+    let camMode = initialCam;
+    renderer.setMode(camMode);
+
     const filter = new FeedIntegrityFilter();
     const matchRV = new MatchStateMachine();
     const sim = new MatchSimulator();
@@ -68,23 +124,54 @@ export class WerrPitchTrackerElement extends HTMLElement {
       if (Array.isArray(frame.events)) {
         for (const ev of frame.events) matchRV.applyEvent(ev);
       }
-      const werr = frame.werr || evaluatePitchTelemetry({ ...frame.ball, x: clean.x, y: clean.y }, frame.players || [], prevMom);
+      const werr =
+        frame.werr ||
+        evaluatePitchTelemetry({ ...frame.ball, x: clean.x, y: clean.y }, frame.players || [], prevMom);
       prevMom = werr.pressure_home - werr.pressure_away;
+
       const snap = matchRV.snapshot();
-      scoreEl.textContent = `${snap.score.home} - ${snap.score.away} · ${String(snap.minute).padStart(2, "0")}:${String(snap.second).padStart(2, "0")}`;
-      if (regimeEl) regimeEl.textContent = regimeLabel(werr.regime_mod9, lang);
-      if (metaEl) metaEl.textContent = `WERR O(1) · ${werr.latency_ms.toFixed(2)} ms · ${filter.anomaliesFiltered} filtered`;
+      const score = frame.score || snap.score;
+      if (frame.home_name && frame.away_name) {
+        teamsEl.textContent = `${frame.home_name} vs ${frame.away_name}`;
+      }
+      const mm = String(frame.minute ?? snap.minute).padStart(2, "0");
+      const ss = String(frame.second ?? snap.second).padStart(2, "0");
+      scoreEl.textContent = `${score.home} - ${score.away} · ${mm}:${ss}`;
+
+      if (regimeEl) {
+        regimeEl.textContent = regimeLabel(werr.regime_mod9, lang);
+        regimeEl.className = `badge r${werr.regime_mod9}`;
+      }
+      if (metaEl) {
+        metaEl.textContent = `WERR O(1) · ${werr.latency_ms.toFixed(2)} ms · ${filter.anomaliesFiltered} filtered`;
+      }
+      const tot = Math.max(0.01, werr.pressure_home + werr.pressure_away);
+      const hp = Math.round((werr.pressure_home / tot) * 100);
+      if (momH && momA) {
+        momH.style.width = `${hp}%`;
+        momA.style.width = `${100 - hp}%`;
+      }
       renderer.render({ ball: { ...frame.ball, x: clean.x, y: clean.y }, players: frame.players || [], werr });
     };
 
-    if (wsUrl) {
-      this._ws = new WebSocket(wsUrl);
-      this._ws.onmessage = (m) => {
-        try {
-          handleFrame(JSON.parse(m.data), matchRV.eventLog.length === 0);
-        } catch (_) {}
-      };
-    } else {
+    const stopStreams = () => {
+      if (this._rafId) {
+        cancelAnimationFrame(this._rafId);
+        this._rafId = null;
+      }
+      if (this._ws) {
+        this._ws.close();
+        this._ws = null;
+      }
+    };
+
+    const startSynthetic = () => {
+      stopStreams();
+      filter.reset();
+      matchRV.reset();
+      sim.reset();
+      renderer.resetOverlays();
+      teamsEl.textContent = `${initHome} vs ${initAway}`;
       let last = performance.now();
       let acc = 0;
       const loop = (now) => {
@@ -98,6 +185,68 @@ export class WerrPitchTrackerElement extends HTMLElement {
         this._rafId = requestAnimationFrame(loop);
       };
       this._rafId = requestAnimationFrame(loop);
+    };
+
+    const startWs = (url) => {
+      stopStreams();
+      filter.reset();
+      matchRV.reset();
+      renderer.resetOverlays();
+      this._ws = new WebSocket(url);
+      this._ws.onmessage = (m) => {
+        try {
+          handleFrame(JSON.parse(m.data), matchRV.eventLog.length === 0);
+        } catch (_) {}
+      };
+    };
+
+    const loadFixtures = async () => {
+      const httpBase = wsBaseUrl.replace(/^wss:/, "https:").replace(/^ws:/, "http:").replace(/\/ws.*$/, "");
+      btnLoad.textContent = "...";
+      try {
+        const res = await fetch(`${httpBase}/fixtures?provider=all`);
+        const data = await res.json();
+        const list = data.fixtures || [];
+        const baseOpts = [
+          `<option value="synthetic">${lang === "tr" ? "Sentetik 20 Hz Maç" : "Synthetic 20 Hz Match"}</option>`,
+          `<option value="cv">${lang === "tr" ? "Faz 3 CV (pcworm Canlı)" : "Phase 3 CV (pcworm Live)"}</option>`,
+        ];
+        const fixOpts = list.map(
+          (f) => `<option value="live:${f.provider}:${f.id}">[${f.provider === "apifootball" ? "AF" : "SM"}] ${f.home} ${f.score} ${f.away} (${f.minute}')</option>`
+        );
+        srcSel.innerHTML = [...baseOpts, ...fixOpts].join("");
+        btnLoad.textContent = lang === "tr" ? `Canlı (${list.length})` : `Live (${list.length})`;
+      } catch (_) {
+        btnLoad.textContent = lang === "tr" ? "Hata" : "Retry";
+      }
+    };
+
+    srcSel.onchange = (e) => {
+      const val = e.target.value;
+      const sep = wsBaseUrl.includes("?") ? "&" : "?";
+      if (val === "synthetic") {
+        startSynthetic();
+      } else if (val === "cv") {
+        startWs(`${wsBaseUrl}${sep}mode=cv`);
+      } else if (val.startsWith("live:")) {
+        const [, prov, fid] = val.split(":");
+        startWs(`${wsBaseUrl}${sep}mode=live&provider=${encodeURIComponent(prov)}&fixture=${encodeURIComponent(fid)}`);
+      }
+    };
+
+    btnLoad.onclick = loadFixtures;
+    btnCam.onclick = () => {
+      camMode = camMode === "2d" ? "2.5d" : "2d";
+      renderer.setMode(camMode);
+      btnCam.textContent = camMode === "2.5d" ? "2.5D" : "2D";
+    };
+
+    if (initialSource === "cv") {
+      srcSel.value = "cv";
+      const sep = wsBaseUrl.includes("?") ? "&" : "?";
+      startWs(`${wsBaseUrl}${sep}mode=cv`);
+    } else {
+      startSynthetic();
     }
   }
 
