@@ -1,11 +1,12 @@
 """
 Live Sports Data Feed Adapters (Sportmonks & API-Football)
-Supports optional dual-provider configuration from .env, Free-tier graceful
-degradation (e.g. Sportmonks Free without ballCoordinates), and live fixture discovery.
+Supports optional dual-provider configuration from .env, real-time inplay + today
+fixture discovery, Free-tier graceful degradation, and 22-player tactical synthesis.
 """
 
 from __future__ import annotations
 
+import datetime
 import math
 import os
 import time
@@ -66,45 +67,122 @@ def _map_event_to_pitch(event_type: str, is_home: bool, t_sec: float) -> tuple[f
     return (max(12.0, min(88.0, (60.0 if is_home else 40.0) + drift)), y_drift)
 
 
-def list_sportmonks_fixtures(limit: int = 10, api_token: Optional[str] = None) -> List[Dict[str, Any]]:
+def _extract_sm_scores_and_minute(fx: Dict[str, Any]) -> tuple[int, int, int, str]:
+    home_goals = 0
+    away_goals = 0
+    for sc in fx.get("scores") or []:
+        if sc.get("description") in ("CURRENT", "2ND_HALF", "1ST_HALF", "FT"):
+            part = sc.get("score", {}).get("participant")
+            goals_val = int(sc.get("score", {}).get("goals") or 0)
+            if part == "home":
+                home_goals = max(home_goals, goals_val)
+            elif part == "away":
+                away_goals = max(away_goals, goals_val)
+
+    minute = 0
+    period = "1H"
+    periods = fx.get("periods") or []
+    if periods:
+        ticking = [p for p in periods if p.get("ticking")]
+        active_p = ticking[-1] if ticking else periods[-1]
+        minute = int(active_p.get("minutes") or 0)
+        desc = str(active_p.get("description") or "").lower()
+        if "2nd" in desc or minute > 45:
+            period = "2H"
+        elif "half" in desc and "break" in desc:
+            period = "HT"
+    return home_goals, away_goals, minute, period
+
+
+def _parse_sm_participants(fx: Dict[str, Any]) -> tuple[str, str]:
+    parts = fx.get("participants") or []
+    home = next((p.get("name") for p in parts if p.get("meta", {}).get("location") == "home"), None)
+    away = next((p.get("name") for p in parts if p.get("meta", {}).get("location") == "away"), None)
+    if not home or not away:
+        name = fx.get("name") or "Home vs Away"
+        if " vs " in name:
+            home, away = name.split(" vs ", 1)
+        else:
+            home, away = name, "Away"
+    return str(home), str(away)
+
+
+def list_sportmonks_fixtures(limit: int = 12, api_token: Optional[str] = None) -> List[Dict[str, Any]]:
     token = (api_token or os.getenv("SPORTMONKS_API_TOKEN", "")).strip()
     if not token or requests is None:
         return []
+
+    out: List[Dict[str, Any]] = []
+    seen_ids = set()
+    hdrs = {"Accept": "application/json", "User-Agent": "werr-pitch-tracker"}
+
+    # 1. Real-time LIVE in-play matches
     try:
         resp = requests.get(
-            "https://api.sportmonks.com/v3/football/fixtures",
-            params={"api_token": token, "per_page": limit, "include": "league;participants"},
-            headers={"Accept": "application/json", "User-Agent": "werr-pitch-tracker"},
+            "https://api.sportmonks.com/v3/football/livescores/inplay",
+            params={"api_token": token, "include": "league;participants;scores;periods"},
+            headers=hdrs,
             timeout=8,
         )
-        if resp.status_code != 200:
-            return []
-        out: List[Dict[str, Any]] = []
-        for fx in resp.json().get("data", []):
-            parts = fx.get("participants") or []
-            home = next((p.get("name") for p in parts if p.get("meta", {}).get("location") == "home"), None)
-            away = next((p.get("name") for p in parts if p.get("meta", {}).get("location") == "away"), None)
-            if not home or not away:
-                name = fx.get("name") or "Home vs Away"
-                if " vs " in name:
-                    home, away = name.split(" vs ", 1)
-                else:
-                    home, away = name, "Away"
-            out.append(
-                {
-                    "id": str(fx.get("id")),
-                    "provider": "sportmonks",
-                    "home": home,
-                    "away": away,
-                    "league": (fx.get("league") or {}).get("name", "Sportmonks"),
-                    "status": fx.get("result_info") or "SCHED",
-                    "minute": 0,
-                    "score": "0-0",
-                }
-            )
-        return out
+        if resp.status_code == 200:
+            for fx in resp.json().get("data", [])[:limit]:
+                fid = str(fx.get("id"))
+                seen_ids.add(fid)
+                home, away = _parse_sm_participants(fx)
+                hg, ag, minute, _ = _extract_sm_scores_and_minute(fx)
+                out.append(
+                    {
+                        "id": fid,
+                        "provider": "sportmonks",
+                        "home": home,
+                        "away": away,
+                        "league": (fx.get("league") or {}).get("name", "Sportmonks"),
+                        "status": "LIVE",
+                        "is_live": True,
+                        "minute": minute,
+                        "score": f"{hg}-{ag}",
+                    }
+                )
     except Exception:
-        return []
+        pass
+
+    # 2. Today's scheduled/finished matches (UTC today + tomorrow window)
+    if len(out) < limit:
+        today = datetime.date.today().isoformat()
+        try:
+            resp2 = requests.get(
+                f"https://api.sportmonks.com/v3/football/fixtures/date/{today}",
+                params={"api_token": token, "include": "league;participants;scores"},
+                headers=hdrs,
+                timeout=8,
+            )
+            if resp2.status_code == 200:
+                for fx in resp2.json().get("data", []):
+                    fid = str(fx.get("id"))
+                    if fid in seen_ids or len(out) >= limit:
+                        continue
+                    seen_ids.add(fid)
+                    home, away = _parse_sm_participants(fx)
+                    hg, ag, _, _ = _extract_sm_scores_and_minute(fx)
+                    start_str = str(fx.get("starting_at") or "")
+                    hhmm = start_str[11:16] if len(start_str) >= 16 else "TODAY"
+                    out.append(
+                        {
+                            "id": fid,
+                            "provider": "sportmonks",
+                            "home": home,
+                            "away": away,
+                            "league": (fx.get("league") or {}).get("name", "Sportmonks"),
+                            "status": hhmm,
+                            "is_live": False,
+                            "minute": 0,
+                            "score": f"{hg}-{ag}",
+                        }
+                    )
+        except Exception:
+            pass
+
+    return out
 
 
 def list_apifootball_fixtures(limit: int = 12, api_key: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -137,6 +215,7 @@ def list_apifootball_fixtures(limit: int = 12, api_key: Optional[str] = None) ->
                     "away": (teams.get("away") or {}).get("name", "Away"),
                     "league": league.get("name", "Live"),
                     "status": status.get("short", "LIVE"),
+                    "is_live": True,
                     "minute": int(status.get("elapsed") or 0),
                     "score": f"{hg}-{ag}",
                 }
@@ -151,18 +230,18 @@ def fetch_sportmonks_ball_coordinates(fixture_id: int, api_token: Optional[str] 
     if not token or requests is None or fixture_id <= 0:
         return None
     url = f"https://api.sportmonks.com/v3/football/fixtures/{fixture_id}"
+    hdrs = {"Accept": "application/json", "User-Agent": "werr-pitch-tracker"}
     resp = requests.get(
         url,
-        params={"api_token": token, "include": "ballCoordinates;participants;scores"},
-        headers={"Accept": "application/json", "User-Agent": "werr-pitch-tracker"},
+        params={"api_token": token, "include": "ballCoordinates;participants;scores;periods;events"},
+        headers=hdrs,
         timeout=6,
     )
     if resp.status_code == 403:
-        # Free plan fallback without ballCoordinates add-on
         resp = requests.get(
             url,
-            params={"api_token": token, "include": "participants;scores"},
-            headers={"Accept": "application/json", "User-Agent": "werr-pitch-tracker"},
+            params={"api_token": token, "include": "participants;scores;periods;events"},
+            headers=hdrs,
             timeout=6,
         )
     if resp.status_code != 200:
@@ -172,20 +251,39 @@ def fetch_sportmonks_ball_coordinates(fixture_id: int, api_token: Optional[str] 
     if not data:
         return None
 
+    home_name, away_name = _parse_sm_participants(data)
+    home_goals, away_goals, minute, period = _extract_sm_scores_and_minute(data)
     parts = data.get("participants") or []
-    home_name = next((p.get("name") for p in parts if p.get("meta", {}).get("location") == "home"), "Home")
-    away_name = next((p.get("name") for p in parts if p.get("meta", {}).get("location") == "away"), "Away")
+    home_id = next((p.get("id") for p in parts if p.get("meta", {}).get("location") == "home"), None)
 
-    home_goals = 0
-    away_goals = 0
-    for sc in data.get("scores") or []:
-        if sc.get("description") in ("CURRENT", "2ND_HALF", "1ST_HALF", "FT"):
-            part = sc.get("score", {}).get("participant")
-            goals_val = int(sc.get("score", {}).get("goals") or 0)
-            if part == "home":
-                home_goals = max(home_goals, goals_val)
-            elif part == "away":
-                away_goals = max(away_goals, goals_val)
+    mapped_events: List[Dict[str, Any]] = []
+    last_ev_type = "pass"
+    last_is_home = True
+    for idx, ev in enumerate((data.get("events") or [])[-8:]):
+        ev_min = int(ev.get("minute") or minute)
+        ev_team = "home" if ev.get("participant_id") == home_id else "away"
+        info = str(ev.get("info") or ev.get("addition") or "Event")
+        type_id = ev.get("type_id")
+        if type_id in (14, 15, 16):
+            norm_type = "goal"
+        elif type_id == 20:
+            norm_type = "red_card"
+        elif type_id == 19:
+            norm_type = "yellow_card"
+        else:
+            norm_type = "dangerous_attack"
+        last_ev_type = norm_type
+        last_is_home = ev_team == "home"
+        mapped_events.append(
+            {
+                "id": f"sm_{fixture_id}_{ev.get('id', idx)}",
+                "type": norm_type,
+                "team": ev_team,
+                "t_sec": float(ev_min * 60),
+                "minute": ev_min,
+                "label": f"{ev.get('player_name') or ev_team.upper()} ({info})",
+            }
+        )
 
     coords = data.get("ballcoordinates") or data.get("ballCoordinates") or []
     now_t = time.time()
@@ -193,12 +291,10 @@ def fetch_sportmonks_ball_coordinates(fixture_id: int, api_token: Optional[str] 
         latest = coords[-1]
         bx = max(0.0, min(100.0, float(latest.get("x", 50.0))))
         by = max(0.0, min(100.0, float(latest.get("y", 50.0))))
-        minute = int(float(latest.get("timer", 0)))
+        minute = int(float(latest.get("timer", minute)))
         period = "1H" if int(latest.get("period_id", 1)) == 1 else "2H"
     else:
-        bx, by = _map_event_to_pitch("pass", True, now_t)
-        minute = 0
-        period = "1H"
+        bx, by = _map_event_to_pitch(last_ev_type, last_is_home, now_t)
 
     return {
         "version": "1.0",
@@ -212,7 +308,7 @@ def fetch_sportmonks_ball_coordinates(fixture_id: int, api_token: Optional[str] 
         "score": {"home": home_goals, "away": away_goals},
         "ball": {"x": round(bx, 3), "y": round(by, 3), "z": 0.0, "vx": 0.0, "vy": 0.0},
         "players": synthesize_tactical_players(bx, by, now_t),
-        "events": [],
+        "events": mapped_events,
     }
 
 

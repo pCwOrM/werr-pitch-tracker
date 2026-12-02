@@ -130,6 +130,16 @@
     <aside class="sidebar">
       <div class="card">
         <div class="panel-title">
+          <span id="lblFixturesTitle">Live &amp; Today's Fixtures</span>
+          <button class="btn" id="btnRefreshBoard" style="padding:3px 9px;font-size:0.72rem;min-height:26px;">Refresh</button>
+        </div>
+        <div class="fixture-list" id="fixtureBoardList">
+          <div style="font-size:0.78rem;color:var(--text-muted);">Loading live matches...</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="panel-title">
           <span id="lblTimelineTitle">Match Event Timeline</span>
           <span class="status-pill" id="connPill">SYNTHETIC 20Hz</span>
         </div>

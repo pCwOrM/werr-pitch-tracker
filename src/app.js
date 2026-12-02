@@ -239,6 +239,59 @@ function connectWebSocket(url) {
   };
 }
 
+function renderFixtureBoard(list, activeKey = "") {
+  const board = document.getElementById("fixtureBoardList");
+  if (!board) return;
+  if (!list || list.length === 0) {
+    board.innerHTML = `<div style="font-size:0.78rem;color:var(--text-muted);">${lang === "tr" ? "Şu an canlı maç bulunamadı." : "No live fixtures right now."}</div>`;
+    return;
+  }
+  board.innerHTML = list
+    .map((f) => {
+      const key = `${f.provider}:${f.id}`;
+      const tag = f.provider === "apifootball" ? "AF" : "SM";
+      const badge = f.is_live
+        ? `<span class="live-badge"><span class="live-dot"></span>LIVE ${f.minute}'</span>`
+        : `<span>${f.status}</span>`;
+      return `
+      <div class="fixture-card ${activeKey === key ? "active" : ""}" data-key="${key}">
+        <div class="fixture-top">
+          ${badge}
+          <span>[${tag}] ${f.league}</span>
+        </div>
+        <div class="fixture-teams">
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${f.home} vs ${f.away}</span>
+          <span class="fixture-score">${f.score}</span>
+        </div>
+      </div>`;
+    })
+    .join("");
+
+  board.querySelectorAll(".fixture-card").forEach((el) => {
+    el.onclick = () => {
+      const val = el.getAttribute("data-key");
+      const [prov, fid] = val.split(":");
+      board.querySelectorAll(".fixture-card").forEach((c) => c.classList.remove("active"));
+      el.classList.add("active");
+
+      sourceMode = "ws";
+      document.getElementById("sourceSelect").value = "ws";
+      document.getElementById("wsUrlInput").style.display = "inline-block";
+      document.getElementById("wsModeSelect").style.display = "inline-block";
+      document.getElementById("wsFixtureSelect").style.display = "inline-block";
+      document.getElementById("wsFixtureInput").style.display = "inline-block";
+      document.getElementById("btnLoadFixtures").style.display = "inline-block";
+      document.getElementById("btnWsConnect").style.display = "inline-block";
+
+      document.getElementById("wsModeSelect").value = `live:${prov}`;
+      document.getElementById("wsFixtureInput").value = fid;
+      const fixSel = document.getElementById("wsFixtureSelect");
+      if ([...fixSel.options].some((o) => o.value === val)) fixSel.value = val;
+      connectWebSocket(buildWsUrl());
+    };
+  });
+}
+
 async function fetchLiveFixtures() {
   const baseUrl = document.getElementById("wsUrlInput").value.trim();
   const httpBase = baseUrl.replace(/^wss:/, "https:").replace(/^ws:/, "http:").replace(/\/ws.*$/, "");
@@ -249,6 +302,7 @@ async function fetchLiveFixtures() {
     const data = await r.json();
     const list = data.fixtures || [];
     fixturesLoaded = true;
+    renderFixtureBoard(list);
     if (list.length === 0) {
       sel.innerHTML = `<option value="">${lang === "tr" ? "Canlı maç yok" : "No live fixtures"}</option>`;
       return;
@@ -258,11 +312,13 @@ async function fetchLiveFixtures() {
       list
         .map(
           (f) =>
-            `<option value="${f.provider}:${f.id}">[${f.provider === "apifootball" ? "AF" : "SM"}] ${f.home} ${f.score} ${f.away} (${f.minute}')</option>`
+            `<option value="${f.provider}:${f.id}">[${f.provider === "apifootball" ? "AF" : "SM"}] ${f.is_live ? "LIVE" : f.status} ${f.home} ${f.score} ${f.away} (${f.minute}')</option>`
         )
         .join("");
   } catch (_) {
     sel.innerHTML = `<option value="">${lang === "tr" ? "Yüklenemedi" : "Fetch failed"}</option>`;
+    const board = document.getElementById("fixtureBoardList");
+    if (board) board.innerHTML = `<div style="font-size:0.78rem;color:var(--text-muted);">${lang === "tr" ? "Fikstür yüklenemedi" : "Could not load fixtures"}</div>`;
   }
 }
 
@@ -494,8 +550,12 @@ document.getElementById("btnLang").onclick = () => {
   document.getElementById("lblDanger").textContent = tr ? "Sınır Tehlike İndeksi" : "Boundary Danger Index";
   document.getElementById("lblLatency").textContent = tr ? "WERR Çekirdek Gecikmesi" : "WERR Kernel Latency";
   document.getElementById("lblIntegrity").textContent = tr ? "Akış Bütünlüğü (Paper 16)" : "Feed Integrity (Paper 16)";
+  document.getElementById("lblFixturesTitle").textContent = tr ? "Canlı & Günün Fikstürü" : "Live & Today's Fixtures";
+  document.getElementById("btnRefreshBoard").textContent = tr ? "Yenile" : "Refresh";
   document.getElementById("lblTimelineTitle").textContent = tr ? "Maç Olay Zaman Çizelgesi" : "Match Event Timeline";
   document.getElementById("lblArchTitle").textContent = tr ? "Sistem Mimarisi" : "System Architecture";
 };
 
+document.getElementById("btnRefreshBoard").onclick = fetchLiveFixtures;
+fetchLiveFixtures();
 requestAnimationFrame(tick);
