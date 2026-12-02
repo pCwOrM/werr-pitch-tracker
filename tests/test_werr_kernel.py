@@ -81,6 +81,15 @@ class TestWerrPitchKernel(unittest.TestCase):
         tel = evaluate_pitch_telemetry(frames[0]["ball"], frames[0]["players"])
         self.assertIn(tel["regime_mod9"], (0, 3, 6))
 
+    def test_cv_ingest_bearer_verification(self):
+        from backend.ws_server import verify_ingest_bearer
+
+        self.assertTrue(verify_ingest_bearer("Bearer secret_tok_123", "secret_tok_123"))
+        self.assertFalse(verify_ingest_bearer("Bearer wrong_tok", "secret_tok_123"))
+        self.assertFalse(verify_ingest_bearer("Basic secret_tok_123", "secret_tok_123"))
+        self.assertFalse(verify_ingest_bearer(None, "secret_tok_123"))
+        self.assertFalse(verify_ingest_bearer("Bearer anything", ""))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,12 +1,16 @@
 """
 WERR Pitch Tracker Hybrid WebSocket Server (Python)
 ===================================================
-Supports 3 seamless modes via WebSocket query parameters:
+Supports 4 seamless modes via WebSocket query parameters:
   - ?mode=replay (default): loops data/sample_match_replay.json at 10 Hz
   - ?mode=synthetic: streams continuous 10 Hz synthetic match frames
   - ?mode=live&provider=auto|sportmonks|apifootball&fixture=<ID>:
       polls live API using .env keys; if unconfigured or empty, falls back
       gracefully to synthetic frames with `source_mode: "live_fallback_synthetic"`.
+  - ?mode=cv: read-only viewer stream for Phase 3 Bare-Metal CPU CV (pcworm)
+
+Authenticated Publisher Endpoint:
+  - /ws/ingest (requires `Authorization: Bearer <CV_INGEST_TOKEN>` via constant-time compare)
 
 HTTP Endpoints:
   - GET /health
@@ -16,6 +20,7 @@ HTTP Endpoints:
 from __future__ import annotations
 
 import asyncio
+import hmac
 import http
 import json
 import math
@@ -43,9 +48,16 @@ from backend.werr_pitch_kernel import (
 
 ROOT = Path(__file__).resolve().parent.parent
 SAMPLE_REPLAY = ROOT / "data" / "sample_match_replay.json"
+MAX_INGEST_BYTES = 65536
 
 _FIXTURES_CACHE: Dict[str, Any] = {}
 _CACHE_TTL_SEC = 180.0
+
+_CV_LIVE_STATE: Dict[str, Any] = {
+    "frame": None,
+    "updated_at": 0.0,
+    "frames_received": 0,
+}
 
 
 def load_dotenv_file(env_path: Path) -> None:
@@ -65,7 +77,21 @@ def load_dotenv_file(env_path: Path) -> None:
 load_dotenv_file(ROOT / ".env")
 
 
+def verify_ingest_bearer(auth_header: Optional[str], expected_token: Optional[str] = None) -> bool:
+    """Constant-time Bearer token verification for /ws/ingest."""
+    expected = (expected_token if expected_token is not None else os.getenv("CV_INGEST_TOKEN", "")).strip()
+    if not expected or not auth_header:
+        return False
+    parts = auth_header.strip().split(" ", 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        return False
+    return hmac.compare_digest(parts[1].strip(), expected)
+
+
 def health_payload() -> Dict[str, Any]:
+    now = time.time()
+    cv_configured = bool(os.getenv("CV_INGEST_TOKEN", "").strip())
+    cv_active = _CV_LIVE_STATE["frame"] is not None and (now - _CV_LIVE_STATE["updated_at"]) <= 5.0
     return {
         "status": "ok",
         "service": "werr-pitch-tracker-ws",
@@ -73,7 +99,12 @@ def health_payload() -> Dict[str, Any]:
             "sportmonks": bool(os.getenv("SPORTMONKS_API_TOKEN", "").strip()),
             "apifootball": bool(os.getenv("APIFOOTBALL_KEY", "").strip()),
         },
-        "modes": ["replay", "synthetic", "live"],
+        "cv_ingest": {
+            "configured": cv_configured,
+            "active": cv_active,
+            "frames_received": _CV_LIVE_STATE["frames_received"],
+        },
+        "modes": ["replay", "synthetic", "live", "cv"],
     }
 
 
@@ -101,6 +132,16 @@ def _extract_request_path(ws_or_conn: Any, legacy_path: Optional[str] = None) ->
     if req is not None and hasattr(req, "path"):
         return str(req.path)
     return getattr(ws_or_conn, "path", "/ws")
+
+
+def _extract_auth_header(ws_or_conn: Any) -> Optional[str]:
+    req = getattr(ws_or_conn, "request", None)
+    if req is not None and hasattr(req, "headers"):
+        return req.headers.get("Authorization")
+    hdrs = getattr(ws_or_conn, "request_headers", None)
+    if hdrs is not None:
+        return hdrs.get("Authorization")
+    return None
 
 
 def _http_json_response_v12(payload: Dict[str, Any]):
@@ -138,11 +179,90 @@ def _process_request_v14(connection: Any, request: Any):
     return None
 
 
+async def handle_cv_ingest(websocket: Any) -> None:
+    auth_hdr = _extract_auth_header(websocket)
+    if not verify_ingest_bearer(auth_hdr):
+        await websocket.close(code=4001, reason="Unauthorized")
+        return
+
+    integrity = FeedIntegrityFilter()
+    match_rv = MatchStateMachine()
+    prev_mom = 0.0
+
+    try:
+        async for raw_msg in websocket:
+            if isinstance(raw_msg, (bytes, bytearray)):
+                if len(raw_msg) > MAX_INGEST_BYTES:
+                    continue
+                raw_text = raw_msg.decode("utf-8", errors="ignore")
+            else:
+                if len(raw_msg) > MAX_INGEST_BYTES:
+                    continue
+                raw_text = raw_msg
+
+            try:
+                data = json.loads(raw_text)
+            except Exception:
+                continue
+
+            if not isinstance(data, dict) or not isinstance(data.get("ball"), dict):
+                continue
+
+            t_sec = float(data.get("t_sec", time.time()))
+            bx = float(data["ball"].get("x", 50.0))
+            by = float(data["ball"].get("y", 50.0))
+            players = data.get("players") if isinstance(data.get("players"), list) else []
+
+            clean = integrity.filter(t_sec, bx, by, is_reset=(_CV_LIVE_STATE["frames_received"] == 0))
+            match_rv.advance_clock(clean["t_sec"])
+            werr = evaluate_pitch_telemetry(
+                {"x": clean["x"], "y": clean["y"]},
+                players,
+                prev_mom,
+            )
+            werr["integrity_ok"] = clean["integrity_ok"]
+            prev_mom = werr["pressure_home"] - werr["pressure_away"]
+
+            snap = match_rv.snapshot()
+            _CV_LIVE_STATE["frame"] = {
+                "version": "1.0",
+                "match_id": str(data.get("match_id", "WERR-CV-PCWRM")),
+                "home_name": str(data.get("home_name", "CV HOME")),
+                "away_name": str(data.get("away_name", "CV AWAY")),
+                "source_mode": "cv:pcworm",
+                "t_sec": clean["t_sec"],
+                "period": str(data.get("period", "1H")),
+                "minute": int(data.get("minute", snap["minute"])),
+                "second": int(data.get("second", snap["second"])),
+                "score": snap["score"],
+                "players_on_pitch": snap["players_on_pitch"],
+                "ball": {
+                    "x": clean["x"],
+                    "y": clean["y"],
+                    "z": float(data["ball"].get("z", 0.0)),
+                    "vx": float(data["ball"].get("vx", 0.0)),
+                    "vy": float(data["ball"].get("vy", 0.0)),
+                },
+                "players": players[:24],
+                "events": data.get("events", [])[:4] if isinstance(data.get("events"), list) else [],
+                "cv_meta": data.get("cv_meta", {}),
+                "werr": werr,
+            }
+            _CV_LIVE_STATE["updated_at"] = time.time()
+            _CV_LIVE_STATE["frames_received"] += 1
+    except websockets.ConnectionClosed:
+        return
+
+
 async def stream_handler(websocket: Any, legacy_path: Optional[str] = None) -> None:
     raw_path = _extract_request_path(websocket, legacy_path)
     parsed = urlparse(raw_path)
-    qs = parse_qs(parsed.query)
 
+    if parsed.path == "/ws/ingest":
+        await handle_cv_ingest(websocket)
+        return
+
+    qs = parse_qs(parsed.query)
     mode = (qs.get("mode", [os.getenv("DEFAULT_MODE", "replay")])[0] or "replay").lower()
     provider = (qs.get("provider", ["auto"])[0] or "auto").lower()
     fixture_raw = qs.get("fixture", ["0"])[0]
@@ -156,7 +276,33 @@ async def stream_handler(websocket: Any, legacy_path: Optional[str] = None) -> N
     prev_mom = 0.0
 
     try:
-        if mode == "replay":
+        if mode == "cv":
+            t_sec = 0.0
+            while True:
+                now = time.time()
+                cv_frame = _CV_LIVE_STATE["frame"]
+                if cv_frame is not None and (now - _CV_LIVE_STATE["updated_at"]) <= 5.0:
+                    await websocket.send(json.dumps(cv_frame, separators=(",", ":")))
+                else:
+                    fallback = generate_synthetic_frame(t_sec)
+                    werr = evaluate_pitch_telemetry(fallback["ball"], [], prev_mom)
+                    werr["integrity_ok"] = True
+                    prev_mom = werr["pressure_home"] - werr["pressure_away"]
+                    payload = {
+                        **fallback,
+                        "match_id": "WERR-CV-STANDBY",
+                        "home_name": "CV STANDBY",
+                        "away_name": "PCWRM READY",
+                        "source_mode": "cv_standby_synthetic",
+                        "score": {"home": 0, "away": 0},
+                        "players_on_pitch": {"home": 11, "away": 11},
+                        "werr": werr,
+                    }
+                    await websocket.send(json.dumps(payload, separators=(",", ":")))
+                    t_sec = round(t_sec + 0.1, 3)
+                await asyncio.sleep(0.1)
+
+        elif mode == "replay":
             frames = load_pitchstream_json(SAMPLE_REPLAY)
             while True:
                 integrity.reset()
@@ -205,7 +351,6 @@ async def stream_handler(websocket: Any, legacy_path: Optional[str] = None) -> N
                 frame: Optional[Dict[str, Any]] = None
 
                 if mode == "live" and fixture_id > 0:
-                    # Poll external REST API every 15s (150 ticks at 10Hz) to respect Free-tier quotas
                     if poll_tick % 150 == 0:
                         try:
                             if provider == "apifootball":
@@ -225,7 +370,6 @@ async def stream_handler(websocket: Any, legacy_path: Optional[str] = None) -> N
 
                     if cached_live_frame is not None:
                         frame = dict(cached_live_frame)
-                        # Smooth ball motion between 15s API polls
                         bx = float(frame["ball"]["x"])
                         by = float(frame["ball"]["y"])
                         frame["ball"] = {
@@ -290,7 +434,9 @@ async def main() -> None:
     ws_major = int(getattr(websockets, "__version__", "12.0").split(".")[0])
     proc_req = _process_request_v14 if ws_major >= 14 else _process_request_v12
     print(f"[WERR-WS] Hybrid Server listening on ws://{host}:{port}/ws (websockets {websockets.__version__})")
-    async with websockets.serve(stream_handler, host, port, process_request=proc_req):
+    async with websockets.serve(
+        stream_handler, host, port, process_request=proc_req, max_size=MAX_INGEST_BYTES
+    ):
         await asyncio.Future()
 
 
