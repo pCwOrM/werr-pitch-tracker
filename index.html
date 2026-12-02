@@ -66,9 +66,16 @@
           <select id="sourceSelect">
             <option value="synthetic">Live Synthetic Match (20 Hz)</option>
             <option value="replay">Sample Open-Data Replay (10 Hz)</option>
-            <option value="ws">Live WebSocket Stream</option>
+            <option value="ws">Hybrid WebSocket Stream</option>
           </select>
-          <input type="text" id="wsUrlInput" value="ws://localhost:8765/ws" placeholder="wss://tracker.werr.io/ws" style="display:none; width:210px;" />
+          <input type="text" id="wsUrlInput" value="wss://api.answerr.me/pitch/ws" placeholder="ws://127.0.0.1:8765/ws" style="display:none; width:195px;" />
+          <select id="wsModeSelect" style="display:none;">
+            <option value="replay">WS: Open-Data Replay</option>
+            <option value="synthetic">WS: Synthetic Stream</option>
+            <option value="live:sportmonks">WS: Live Sportmonks</option>
+            <option value="live:apifootball">WS: Live API-Football</option>
+          </select>
+          <input type="text" id="wsFixtureInput" placeholder="Fixture ID" style="display:none; width:88px;" />
           <button class="btn" id="btnWsConnect" style="display:none;">Connect</button>
           <label class="btn" style="display:inline-flex; align-items:center; gap:6px;">
             <span id="uploadLabel">Load JSON</span>

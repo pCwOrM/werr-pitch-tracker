@@ -262,9 +262,14 @@ document.getElementById("btnSpeed").onclick = (e) => {
 document.getElementById("sourceSelect").onchange = (e) => {
   sourceMode = e.target.value;
   const wsInput = document.getElementById("wsUrlInput");
+  const wsMode = document.getElementById("wsModeSelect");
+  const wsFixture = document.getElementById("wsFixtureInput");
   const wsBtn = document.getElementById("btnWsConnect");
-  wsInput.style.display = sourceMode === "ws" ? "inline-block" : "none";
-  wsBtn.style.display = sourceMode === "ws" ? "inline-block" : "none";
+  const showWs = sourceMode === "ws";
+  wsInput.style.display = showWs ? "inline-block" : "none";
+  wsMode.style.display = showWs ? "inline-block" : "none";
+  wsFixture.style.display = showWs ? "inline-block" : "none";
+  wsBtn.style.display = showWs ? "inline-block" : "none";
 
   if (ws && sourceMode !== "ws") {
     ws.close();
@@ -281,7 +286,18 @@ document.getElementById("sourceSelect").onchange = (e) => {
 };
 
 document.getElementById("btnWsConnect").onclick = () => {
-  connectWebSocket(document.getElementById("wsUrlInput").value.trim());
+  const baseUrl = document.getElementById("wsUrlInput").value.trim();
+  const modeVal = document.getElementById("wsModeSelect").value;
+  const fixtureId = document.getElementById("wsFixtureInput").value.trim();
+  const sep = baseUrl.includes("?") ? "&" : "?";
+  let fullUrl = baseUrl;
+  if (modeVal.startsWith("live:")) {
+    const provider = modeVal.split(":")[1];
+    fullUrl = `${baseUrl}${sep}mode=live&provider=${encodeURIComponent(provider)}&fixture=${encodeURIComponent(fixtureId || "0")}`;
+  } else {
+    fullUrl = `${baseUrl}${sep}mode=${encodeURIComponent(modeVal)}`;
+  }
+  connectWebSocket(fullUrl);
 };
 
 document.getElementById("btnVarRollback").onclick = () => {
