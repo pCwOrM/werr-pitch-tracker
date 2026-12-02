@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>WERR Pitch Tracker — 2D/2.5D Live Match Telemetry &amp; Z/9Z Boundary Radar</title>
   <meta name="description" content="Zero-dependency 60fps 2D/2.5D Live Match Tracker powered by WERR Procedural Boundary Dynamics, Z/9Z Modular Residue Chassis, and Lean 4 MatchRV." />
-  <link rel="stylesheet" href="styles/main.css?v=20261203c" />
+  <link rel="stylesheet" href="styles/main.css?v=20261203d" />
 </head>
 <body>
   <header class="topbar">
@@ -74,7 +74,7 @@
           <select id="wsModeSelect" style="display:none;">
             <option value="replay">WS: Open-Data Replay</option>
             <option value="synthetic">WS: Synthetic Stream</option>
-            <option value="cv">WS: Phase 3 CV (pcworm Live)</option>
+            <option value="cv">WS: Phase 3 CV (Live Vision)</option>
             <option value="live:auto">WS: Live Auto (Dual API)</option>
             <option value="live:apifootball">WS: Live API-Football</option>
             <option value="live:sportmonks">WS: Live Sportmonks</option>
@@ -151,15 +151,15 @@
           <span id="lblArchTitle">System Architecture</span>
         </div>
         <div style="font-size: 0.78rem; color: var(--text-muted); display: flex; flex-direction: column; gap: 6px;">
-          <div><strong>UI Edge:</strong> GitHub Pages (<code>tracker.werr.io</code>)</div>
-          <div><strong>Live WS:</strong> <code>mechsrv</code> (Node/Go Fan-Out)</div>
-          <div><strong>Phase 3 CV:</strong> <code>pcworm</code> (OpenVINO + WERR Keyframe)</div>
+          <div><strong>UI Edge:</strong> Global CDN (<code>tracker.werr.io</code>)</div>
+          <div><strong>Live WS:</strong> Zero-Trust Edge Stream Relay</div>
+          <div><strong>Phase 3 CV:</strong> Dedicated CPU Vision Engine (WERR Keyframe)</div>
           <div><strong>Formal RV:</strong> <code>formal/MatchRV.lean</code> (0 sorry)</div>
         </div>
       </div>
     </aside>
   </main>
 
-  <script type="module" src="src/app.js?v=20261203c"></script>
+  <script type="module" src="src/app.js?v=20261203d"></script>
 </body>
 </html>

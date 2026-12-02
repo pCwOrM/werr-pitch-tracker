@@ -2,10 +2,10 @@
 
 **Zero-Dependency 2D/2.5D Live Match Tracker · Procedural Boundary Dynamics · $\mathbb{Z}/9\mathbb{Z}$ Modular Residue Chassis · Lean 4 Verified Match State Machine**
 
-WERR Pitch Tracker is an open, zero-cost-start live sports visualization and tactical telemetry engine designed for **GitHub Pages (`tracker.werr.io`) + `mechsrv` (Live WebSocket/Adapters) + `pcworm` (Phase 3 Bare-Metal CPU CV)**.
+WERR Pitch Tracker is an open, zero-cost-start live sports visualization and tactical telemetry engine architected across a **Global Edge UI (`tracker.werr.io`) + Zero-Trust Stream Relay + Dedicated CPU Vision Node**.
 
 - **Live Portal:** [`https://tracker.werr.io/`](https://tracker.werr.io/)
-- **Live Health / Dual-API Status:** [`https://tracker-ws.werr.io/health`](https://tracker-ws.werr.io/health)
+- **B2B Embeddable Widget:** [`https://tracker.werr.io/widget/demo-embed.html`](https://tracker.werr.io/widget/demo-embed.html)
 - **Master Architecture & Value Dossier (TR):** [`docs/WERR_PITCH_TRACKER_MASTER_DOSSIER_TR.html`](https://tracker.werr.io/docs/WERR_PITCH_TRACKER_MASTER_DOSSIER_TR.html) · [`Markdown`](docs/WERR_PITCH_TRACKER_MASTER_DOSSIER_TR.md)
 
 ---
@@ -14,24 +14,24 @@ WERR Pitch Tracker is an open, zero-cost-start live sports visualization and tac
 
 ```
 +-------------------------------------------------------------------+
-|  Phase 1-2: Edge UI (GitHub Pages + Cloudflare: tracker.werr.io)  |
+|  Phase 1-2: Edge UI (Global CDN: tracker.werr.io)                 |
 |  - 60fps HTML5 Canvas2D (2D Tactical & 2.5D Isometric)            |
-|  - In-Browser O(1) WERR Z/9Z Radar (< 1 ms, 0 VRAM)               |
+|  - In-Browser O(1) WERR Z/9Z Radar + 60fps OED Stream Bridge      |
 |  - Embeddable Shadow DOM Widget (<werr-pitch-tracker>)            |
 +-------------------------------------------------------------------+
                                 ^
-                                | wss://tracker.werr.io/ws (PitchStream v1.0)
+                                | Zero-Trust Encrypted Edge WSS
 +-------------------------------------------------------------------+
-|  Phase 2: Live Feed & Fan-Out (mechsrv · 4 vCPU, 5.1 GiB Free)    |
+|  Phase 2: Real-Time Stream Node                                   |
 |  - kloppy / SkillCorner / Metrica / StatsBomb Open-Data Replay    |
-|  - Sportmonks (ballCoordinates) & API-Football Live Adapters      |
-|  - Paper 16 FeedIntegrityFilter + Node/Python WS Fan-Out          |
+|  - Sportmonks & API-Football Live Adapters                        |
+|  - Paper 16 FeedIntegrityFilter + Read-Only Viewer Isolation      |
 +-------------------------------------------------------------------+
                                 ^
-                                | Keyframe / Z/9Z Triggered Telemetry
+                                | Authenticated WSS Ingest
 +-------------------------------------------------------------------+
-|  Phase 3: Bare-Metal CPU CV (pcworm Dedicated)                    |
-|  - OpenVINO FP16/INT8 YOLO + ByteTrack + OpenCV Homography        |
+|  Phase 3: Dedicated Bare-Metal CPU Vision Node                    |
+|  - OpenVINO / OpenCV Homography + Multi-Object Tracking           |
 |  - WERR Hybrid Keyframe Scheduler (3x-5x CPU savings)              |
 +-------------------------------------------------------------------+
 ```

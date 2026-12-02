@@ -5,9 +5,9 @@ import {
   evaluatePitchTelemetry,
   regimeLabel,
   synthesizeTacticalPlayers,
-} from "../src/werr_pitch_kernel.js?v=20261203c";
-import { PitchRenderer } from "../src/pitch_renderer.js?v=20261203c";
-import { MatchSimulator } from "../src/match_simulator.js?v=20261203c";
+} from "../src/werr_pitch_kernel.js?v=20261203d";
+import { PitchRenderer } from "../src/pitch_renderer.js?v=20261203d";
+import { MatchSimulator } from "../src/match_simulator.js?v=20261203d";
 
 /**
  * <werr-pitch-tracker
@@ -79,7 +79,7 @@ export class WerrPitchTrackerElement extends HTMLElement {
         <div class="toolbar">
           <select id="srcSel" aria-label="Match Source">
             <option value="synthetic">${lang === "tr" ? "Sentetik 20 Hz Maç" : "Synthetic 20 Hz Match"}</option>
-            <option value="cv">${lang === "tr" ? "Faz 3 CV (pcworm Canlı)" : "Phase 3 CV (pcworm Live)"}</option>
+            <option value="cv">${lang === "tr" ? "Faz 3 CV (Canlı Görü)" : "Phase 3 CV (Live Vision)"}</option>
           </select>
           <button id="btnLoad" title="Load Live Fixtures">${lang === "tr" ? "Canlı Maçlar" : "Live Matches"}</button>
           <button id="btnCam">${initialCam === "2.5d" ? "2.5D" : "2D"}</button>
@@ -232,7 +232,7 @@ export class WerrPitchTrackerElement extends HTMLElement {
         const list = data.fixtures || [];
         const baseOpts = [
           `<option value="synthetic">${lang === "tr" ? "Sentetik 20 Hz Maç" : "Synthetic 20 Hz Match"}</option>`,
-          `<option value="cv">${lang === "tr" ? "Faz 3 CV (pcworm Canlı)" : "Phase 3 CV (pcworm Live)"}</option>`,
+          `<option value="cv">${lang === "tr" ? "Faz 3 CV (Canlı Görü)" : "Phase 3 CV (Live Vision)"}</option>`,
         ];
         const fixOpts = list.map(
           (f) => `<option value="live:${f.provider}:${f.id}">[${f.provider === "apifootball" ? "AF" : "SM"}] ${f.home} ${f.score} ${f.away} (${f.minute}')</option>`
