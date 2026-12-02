@@ -3,6 +3,7 @@ import {
   MatchStateMachine,
   evaluatePitchTelemetry,
   regimeLabel,
+  synthesizeTacticalPlayers,
 } from "./werr_pitch_kernel.js";
 import { PitchRenderer } from "./pitch_renderer.js";
 import { MatchSimulator } from "./match_simulator.js";
@@ -21,12 +22,17 @@ let prevMomentum = 0;
 let replayFrames = [];
 let replayIdx = 0;
 let ws = null;
+let wsFrameCount = 0;
+let fixturesLoaded = false;
 let lastFrameTime = performance.now();
 let accumulator = 0;
+let lastRenderedFrame = null;
 
 const ui = {
   scoreDigits: document.getElementById("scoreDigits"),
   matchClock: document.getElementById("matchClock"),
+  homeName: document.getElementById("homeName"),
+  awayName: document.getElementById("awayName"),
   homePlayersMeta: document.getElementById("homePlayersMeta"),
   awayPlayersMeta: document.getElementById("awayPlayersMeta"),
   valRegime: document.getElementById("valRegime"),
@@ -74,8 +80,20 @@ function processFrame(rawFrame, isReset = false) {
   };
 
   matchRV.advanceClock(filtered.tSec);
+  const snap = matchRV.snapshot();
+
+  const players =
+    Array.isArray(rawFrame.players) && rawFrame.players.length > 0
+      ? rawFrame.players
+      : synthesizeTacticalPlayers(
+          cleanBall,
+          filtered.tSec,
+          snap.players_on_pitch.home,
+          snap.players_on_pitch.away
+        );
+
   let lastEventType = null;
-  if (Array.isArray(rawFrame.events)) {
+  if (Array.isArray(rawFrame.events) && rawFrame.events.length > 0) {
     for (const evt of rawFrame.events) {
       matchRV.applyEvent(evt);
       lastEventType = evt.type;
@@ -87,7 +105,7 @@ function processFrame(rawFrame, isReset = false) {
         renderer.triggerBanner("RED CARD", "#f43f5e", 2200);
       }
     }
-    if (rawFrame.events.length > 0) renderTimeline();
+    renderTimeline();
   }
 
   if (!filtered.integrity_ok) {
@@ -96,21 +114,26 @@ function processFrame(rawFrame, isReset = false) {
 
   const werr =
     rawFrame.werr ||
-    evaluatePitchTelemetry(cleanBall, rawFrame.players || [], prevMomentum, lastEventType);
+    evaluatePitchTelemetry(cleanBall, players, prevMomentum, lastEventType);
   prevMomentum = werr.pressure_home - werr.pressure_away;
 
-  const snap = matchRV.snapshot();
-  const displayScore = rawFrame.score || snap.score;
-  if (rawFrame.home_name) document.getElementById("homeName").textContent = rawFrame.home_name;
-  if (rawFrame.away_name) document.getElementById("awayName").textContent = rawFrame.away_name;
+  const updatedSnap = matchRV.snapshot();
+  const displayScore = rawFrame.score || updatedSnap.score;
+  if (rawFrame.home_name) ui.homeName.textContent = rawFrame.home_name;
+  if (rawFrame.away_name) ui.awayName.textContent = rawFrame.away_name;
   ui.scoreDigits.textContent = `${displayScore.home} - ${displayScore.away}`;
-  const mm = String(rawFrame.minute ?? snap.minute).padStart(2, "0");
-  const ss = String(rawFrame.second ?? snap.second).padStart(2, "0");
-  ui.matchClock.textContent = `${rawFrame.period || snap.period} · ${mm}:${ss}`;
+  const mm = String(rawFrame.minute ?? updatedSnap.minute).padStart(2, "0");
+  const ss = String(rawFrame.second ?? updatedSnap.second).padStart(2, "0");
+  ui.matchClock.textContent = `${rawFrame.period || updatedSnap.period} · ${mm}:${ss}`;
   ui.homePlayersMeta.textContent =
-    lang === "tr" ? `${snap.players_on_pitch.home} Oyuncu` : `${snap.players_on_pitch.home} Players`;
+    lang === "tr" ? `${updatedSnap.players_on_pitch.home} Oyuncu` : `${updatedSnap.players_on_pitch.home} Players`;
   ui.awayPlayersMeta.textContent =
-    lang === "tr" ? `${snap.players_on_pitch.away} Oyuncu` : `${snap.players_on_pitch.away} Players`;
+    lang === "tr" ? `${updatedSnap.players_on_pitch.away} Oyuncu` : `${updatedSnap.players_on_pitch.away} Players`;
+
+  if (rawFrame.source_mode) {
+    ui.connPill.textContent = rawFrame.source_mode.toUpperCase();
+    ui.connPill.className = rawFrame.source_mode.includes("fallback") ? "status-pill warn" : "status-pill";
+  }
 
   ui.valRegime.textContent = regimeLabel(werr.regime_mod9, lang);
   ui.valRegime.className = `metric-value regime-${werr.regime_mod9}`;
@@ -128,23 +151,25 @@ function processFrame(rawFrame, isReset = false) {
   ui.barHome.style.width = `${homePct}%`;
   ui.barAway.style.width = `${awayPct}%`;
 
-  renderer.render({
-    ball: cleanBall,
-    players: rawFrame.players || [],
-    werr,
-  });
+  lastRenderedFrame = { ball: cleanBall, players, werr };
+  renderer.render(lastRenderedFrame);
 }
 
-function resetEngine() {
+function resetEngine(keepDefaultNames = false) {
   integrityFilter.reset();
   matchRV.reset();
   renderer.resetOverlays();
   prevMomentum = 0;
+  wsFrameCount = 0;
   ui.timelineList.innerHTML = "";
+  if (keepDefaultNames) {
+    ui.homeName.textContent = "WERR FC";
+    ui.awayName.textContent = "ATLETI LAB";
+  }
 }
 
 async function loadSampleReplay() {
-  resetEngine();
+  resetEngine(true);
   const res = await fetch("data/sample_match_replay.json");
   const data = await res.json();
   replayFrames = data.frames || [];
@@ -152,26 +177,54 @@ async function loadSampleReplay() {
   ui.scrubber.max = Math.max(0, replayFrames.length - 1);
   ui.scrubber.value = 0;
   ui.connPill.textContent = "REPLAY 10Hz";
+  ui.connPill.className = "status-pill";
   if (replayFrames.length > 0) processFrame(replayFrames[0], true);
+}
+
+function buildWsUrl() {
+  const baseUrl = document.getElementById("wsUrlInput").value.trim();
+  const modeVal = document.getElementById("wsModeSelect").value;
+  const fixtureId = document.getElementById("wsFixtureInput").value.trim();
+  const sep = baseUrl.includes("?") ? "&" : "?";
+  if (modeVal.startsWith("live:")) {
+    const provider = modeVal.split(":")[1];
+    return `${baseUrl}${sep}mode=live&provider=${encodeURIComponent(provider)}&fixture=${encodeURIComponent(fixtureId || "0")}`;
+  }
+  return `${baseUrl}${sep}mode=${encodeURIComponent(modeVal)}`;
 }
 
 function connectWebSocket(url) {
   if (ws) {
+    ws.onclose = null;
     ws.close();
     ws = null;
   }
-  resetEngine();
+  resetEngine(false);
   ui.connPill.textContent = "CONNECTING...";
   ui.connPill.className = "status-pill warn";
+  ui.frameCounter.textContent = "LIVE · 0f";
+
   ws = new WebSocket(url);
   ws.onopen = () => {
     ui.connPill.textContent = "LIVE WSS";
     ui.connPill.className = "status-pill";
+    matchRV.eventLog.push({
+      id: "ws_open",
+      type: "kickoff",
+      team: "neutral",
+      t_sec: 0,
+      minute: 0,
+      label: lang === "tr" ? "Canlı WebSocket Bağlandı" : "Live WebSocket Connected",
+    });
+    renderTimeline();
   };
   ws.onmessage = (msg) => {
+    if (!playing) return;
     try {
       const frame = JSON.parse(msg.data);
-      processFrame(frame, matchRV.eventLog.length === 0);
+      wsFrameCount++;
+      ui.frameCounter.textContent = `LIVE · ${wsFrameCount}f`;
+      processFrame(frame, wsFrameCount === 1);
     } catch (_) {}
   };
   ws.onerror = () => {
@@ -186,6 +239,33 @@ function connectWebSocket(url) {
   };
 }
 
+async function fetchLiveFixtures() {
+  const baseUrl = document.getElementById("wsUrlInput").value.trim();
+  const httpBase = baseUrl.replace(/^wss:/, "https:").replace(/^ws:/, "http:").replace(/\/ws.*$/, "");
+  const sel = document.getElementById("wsFixtureSelect");
+  sel.innerHTML = `<option value="">${lang === "tr" ? "Yükleniyor..." : "Loading..."}</option>`;
+  try {
+    const r = await fetch(`${httpBase}/fixtures?provider=all`);
+    const data = await r.json();
+    const list = data.fixtures || [];
+    fixturesLoaded = true;
+    if (list.length === 0) {
+      sel.innerHTML = `<option value="">${lang === "tr" ? "Canlı maç yok" : "No live fixtures"}</option>`;
+      return;
+    }
+    sel.innerHTML =
+      `<option value="">-- ${lang === "tr" ? "Maç Seçin" : "Select Match"} (${list.length}) --</option>` +
+      list
+        .map(
+          (f) =>
+            `<option value="${f.provider}:${f.id}">[${f.provider === "apifootball" ? "AF" : "SM"}] ${f.home} ${f.score} ${f.away} (${f.minute}')</option>`
+        )
+        .join("");
+  } catch (_) {
+    sel.innerHTML = `<option value="">${lang === "tr" ? "Yüklenemedi" : "Fetch failed"}</option>`;
+  }
+}
+
 function tick(now) {
   const dtSec = Math.min(0.1, (now - lastFrameTime) / 1000.0) * speedMult;
   lastFrameTime = now;
@@ -198,12 +278,14 @@ function tick(now) {
         processFrame(frame, frame.t_sec <= 0.06);
         accumulator -= 0.05;
       }
+      ui.scrubber.max = 100;
+      ui.scrubber.value = Math.floor(simulator.tSec) % 100;
       ui.frameCounter.textContent = `${Math.floor(simulator.tSec)}s`;
     } else if (sourceMode === "replay" && replayFrames.length > 0) {
       accumulator += dtSec;
       while (accumulator >= 0.1) {
         replayIdx = (replayIdx + 1) % replayFrames.length;
-        if (replayIdx === 0) resetEngine();
+        if (replayIdx === 0) resetEngine(true);
         processFrame(replayFrames[replayIdx], replayIdx === 0);
         ui.scrubber.value = replayIdx;
         ui.frameCounter.textContent = `${replayIdx + 1} / ${replayFrames.length}`;
@@ -214,41 +296,47 @@ function tick(now) {
   requestAnimationFrame(tick);
 }
 
-// UI Bindings
+// Camera & Layer Bindings
 document.getElementById("btnCam2d").onclick = (e) => {
   renderer.setMode("2d");
   e.target.classList.add("active");
   document.getElementById("btnCam25d").classList.remove("active");
+  if (lastRenderedFrame) renderer.render(lastRenderedFrame);
 };
 
 document.getElementById("btnCam25d").onclick = (e) => {
   renderer.setMode("2.5d");
   e.target.classList.add("active");
   document.getElementById("btnCam2d").classList.remove("active");
+  if (lastRenderedFrame) renderer.render(lastRenderedFrame);
 };
 
 document.getElementById("btnRadar").onclick = (e) => {
   const next = !renderer.layers.werrRadar;
   renderer.setLayer("werrRadar", next);
   e.target.classList.toggle("active", next);
+  if (lastRenderedFrame) renderer.render(lastRenderedFrame);
 };
 
 document.getElementById("btnHeatmap").onclick = (e) => {
   const next = !renderer.layers.heatmap;
   renderer.setLayer("heatmap", next);
   e.target.classList.toggle("active", next);
+  if (lastRenderedFrame) renderer.render(lastRenderedFrame);
 };
 
 document.getElementById("btnVoronoi").onclick = (e) => {
   const next = !renderer.layers.voronoi;
   renderer.setLayer("voronoi", next);
   e.target.classList.toggle("active", next);
+  if (lastRenderedFrame) renderer.render(lastRenderedFrame);
 };
 
 document.getElementById("btnTrail").onclick = (e) => {
   const next = !renderer.layers.trail;
   renderer.setLayer("trail", next);
   e.target.classList.toggle("active", next);
+  if (lastRenderedFrame) renderer.render(lastRenderedFrame);
 };
 
 document.getElementById("btnPlayPause").onclick = (e) => {
@@ -271,6 +359,7 @@ document.getElementById("sourceSelect").onchange = (e) => {
   const wsLoadBtn = document.getElementById("btnLoadFixtures");
   const wsBtn = document.getElementById("btnWsConnect");
   const showWs = sourceMode === "ws";
+
   wsInput.style.display = showWs ? "inline-block" : "none";
   wsMode.style.display = showWs ? "inline-block" : "none";
   wsFixSel.style.display = showWs ? "inline-block" : "none";
@@ -278,18 +367,26 @@ document.getElementById("sourceSelect").onchange = (e) => {
   wsLoadBtn.style.display = showWs ? "inline-block" : "none";
   wsBtn.style.display = showWs ? "inline-block" : "none";
 
-  if (ws && sourceMode !== "ws") {
+  if (ws && !showWs) {
+    ws.onclose = null;
     ws.close();
     ws = null;
   }
   if (sourceMode === "synthetic") {
-    resetEngine();
+    resetEngine(true);
     simulator.reset();
     ui.connPill.textContent = "SYNTHETIC 20Hz";
     ui.connPill.className = "status-pill";
   } else if (sourceMode === "replay") {
     loadSampleReplay();
+  } else if (sourceMode === "ws") {
+    if (!fixturesLoaded) fetchLiveFixtures();
+    connectWebSocket(buildWsUrl());
   }
+};
+
+document.getElementById("wsModeSelect").onchange = () => {
+  if (sourceMode === "ws") connectWebSocket(buildWsUrl());
 };
 
 document.getElementById("wsFixtureSelect").onchange = (e) => {
@@ -298,57 +395,47 @@ document.getElementById("wsFixtureSelect").onchange = (e) => {
   const [prov, fid] = val.split(":");
   document.getElementById("wsFixtureInput").value = fid;
   document.getElementById("wsModeSelect").value = `live:${prov}`;
+  if (sourceMode === "ws") connectWebSocket(buildWsUrl());
 };
 
-document.getElementById("btnLoadFixtures").onclick = async () => {
-  const baseUrl = document.getElementById("wsUrlInput").value.trim();
-  const httpBase = baseUrl.replace(/^wss:/, "https:").replace(/^ws:/, "http:").replace(/\/ws.*$/, "");
-  const sel = document.getElementById("wsFixtureSelect");
-  sel.innerHTML = `<option value="">Loading...</option>`;
-  try {
-    const r = await fetch(`${httpBase}/fixtures?provider=all`);
-    const data = await r.json();
-    const list = data.fixtures || [];
-    if (list.length === 0) {
-      sel.innerHTML = `<option value="">No live fixtures</option>`;
-      return;
-    }
-    sel.innerHTML = `<option value="">-- Select Match (${list.length}) --</option>` + list.map(
-      (f) => `<option value="${f.provider}:${f.id}">[${f.provider === "apifootball" ? "AF" : "SM"}] ${f.home} ${f.score} ${f.away} (${f.minute}')</option>`
-    ).join("");
-  } catch (_) {
-    sel.innerHTML = `<option value="">Fetch failed</option>`;
-  }
-};
+document.getElementById("btnLoadFixtures").onclick = fetchLiveFixtures;
 
 document.getElementById("btnWsConnect").onclick = () => {
-  const baseUrl = document.getElementById("wsUrlInput").value.trim();
-  const modeVal = document.getElementById("wsModeSelect").value;
-  const fixtureId = document.getElementById("wsFixtureInput").value.trim();
-  const sep = baseUrl.includes("?") ? "&" : "?";
-  let fullUrl = baseUrl;
-  if (modeVal.startsWith("live:")) {
-    const provider = modeVal.split(":")[1];
-    fullUrl = `${baseUrl}${sep}mode=live&provider=${encodeURIComponent(provider)}&fixture=${encodeURIComponent(fixtureId || "0")}`;
-  } else {
-    fullUrl = `${baseUrl}${sep}mode=${encodeURIComponent(modeVal)}`;
-  }
-  connectWebSocket(fullUrl);
+  connectWebSocket(buildWsUrl());
 };
 
 document.getElementById("btnVarRollback").onclick = () => {
-  if (sourceMode === "synthetic") simulator.triggerVarCheck();
-  else {
-    matchRV.applyEvent({ type: "var_rollback", team: "neutral", t_sec: matchRV.clockSec + 0.01, label: "Manual VAR Rollback" });
+  if (sourceMode === "synthetic") {
+    simulator.triggerVarCheck();
+  } else {
+    const tNow = matchRV.clockSec + 0.05;
+    if (matchRV.homeScore === 0 && matchRV.awayScore === 0) {
+      matchRV.applyEvent({ type: "goal", team: "home", t_sec: tNow, label: "Demo Goal (Pending VAR)" });
+    }
+    matchRV.applyEvent({ type: "var_rollback", team: "neutral", t_sec: tNow + 0.05, label: "VAR Goal Cancelled (Rollback)" });
+    const snap = matchRV.snapshot();
+    ui.scoreDigits.textContent = `${snap.score.home} - ${snap.score.away}`;
+    renderer.triggerBanner("VAR GOAL CANCELLED", "#f59e0b", 2600);
     renderTimeline();
+    if (lastRenderedFrame) renderer.render(lastRenderedFrame);
   }
 };
 
 document.getElementById("btnSpoofSpike").onclick = () => {
-  if (sourceMode === "synthetic") simulator.triggerSpoofSpike();
-  else {
-    const res = integrityFilter.filter(matchRV.clockSec + 0.05, 99.5, 99.5, false);
-    if (!res.integrity_ok) renderer.triggerBanner(`SPOOF BLOCKED: ${res.reason}`, "#f43f5e", 1800);
+  if (sourceMode === "synthetic") {
+    simulator.triggerSpoofSpike();
+  } else {
+    const res = integrityFilter.filter(
+      (integrityFilter.lastT ?? matchRV.clockSec) + 0.05,
+      integrityFilter.lastX > 50 ? 2.0 : 98.0,
+      98.0,
+      false
+    );
+    ui.valIntegrity.textContent = `BLOCKED · ${integrityFilter.anomaliesFiltered} filtered`;
+    if (!res.integrity_ok) {
+      renderer.triggerBanner(`SPOOF BLOCKED: ${res.reason}`, "#f43f5e", 2200);
+      if (lastRenderedFrame) renderer.render(lastRenderedFrame);
+    }
   }
 };
 
@@ -368,9 +455,14 @@ document.getElementById("fileUpload").onchange = async (e) => {
   const parsed = JSON.parse(text);
   replayFrames = Array.isArray(parsed) ? parsed : parsed.frames || [];
   if (replayFrames.length > 0) {
+    if (ws) {
+      ws.onclose = null;
+      ws.close();
+      ws = null;
+    }
     sourceMode = "replay";
     document.getElementById("sourceSelect").value = "replay";
-    resetEngine();
+    resetEngine(true);
     replayIdx = 0;
     ui.scrubber.max = replayFrames.length - 1;
     ui.connPill.textContent = `FILE (${replayFrames.length}f)`;
@@ -380,18 +472,30 @@ document.getElementById("fileUpload").onchange = async (e) => {
 
 document.getElementById("btnLang").onclick = () => {
   lang = lang === "en" ? "tr" : "en";
-  document.getElementById("titleText").textContent =
-    lang === "tr" ? "Canlı Maç ve Prosedürel Sınır Telemetrisi" : "Live Match & Procedural Boundary Telemetry";
-  document.getElementById("lblRegime").textContent =
-    lang === "tr" ? "Z/9Z Rejimi (I_3)" : "Z/9Z Regime (I_3)";
-  document.getElementById("lblDanger").textContent =
-    lang === "tr" ? "Sınır Tehlike İndeksi" : "Boundary Danger Index";
-  document.getElementById("lblLatency").textContent =
-    lang === "tr" ? "WERR Çekirdek Gecikmesi" : "WERR Kernel Latency";
-  document.getElementById("lblIntegrity").textContent =
-    lang === "tr" ? "Akış Bütünlüğü (Paper 16)" : "Feed Integrity (Paper 16)";
-  document.getElementById("lblTimelineTitle").textContent =
-    lang === "tr" ? "Maç Olay Zaman Çizelgesi" : "Match Event Timeline";
+  const tr = lang === "tr";
+  document.getElementById("titleText").textContent = tr
+    ? "Canlı Maç ve Prosedürel Sınır Telemetrisi"
+    : "Live Match & Procedural Boundary Telemetry";
+  document.getElementById("subtitleText").textContent = tr
+    ? "Sıfır Depolama O(1) Çekirdek · Z/9Z Modüler Rezonans Şasisi · MatchRV Doğrulamalı"
+    : "Zero-Storage O(1) Kernel · Z/9Z Modular Residue Chassis · MatchRV Verified";
+  document.getElementById("btnCam2d").textContent = tr ? "2B Taktik" : "2D Tactical";
+  document.getElementById("btnCam25d").textContent = tr ? "2.5B İzometrik" : "2.5D Isometric";
+  document.getElementById("btnRadar").textContent = tr ? "Z/9Z Radarı" : "Z/9Z Radar";
+  document.getElementById("btnHeatmap").textContent = tr ? "Isı Haritası" : "Heatmap";
+  document.getElementById("btnTrail").textContent = tr ? "Top İzi" : "Ball Trail";
+  document.getElementById("btnPlayPause").textContent = playing ? (tr ? "Duraklat" : "Pause") : (tr ? "Oynat" : "Play");
+  document.getElementById("btnLoadFixtures").textContent = tr ? "Canlı Maçlar" : "Load Live Matches";
+  document.getElementById("btnWsConnect").textContent = tr ? "Bağlan" : "Connect";
+  document.getElementById("uploadLabel").textContent = tr ? "JSON Yükle" : "Load JSON";
+  document.getElementById("btnVarRollback").textContent = tr ? "VAR İptali Tetikle" : "Trigger VAR Rollback";
+  document.getElementById("btnSpoofSpike").textContent = tr ? "Spoof Saldırısı Dene" : "Simulate Spoof Spike";
+  document.getElementById("lblRegime").textContent = tr ? "Z/9Z Rejimi (I_3)" : "Z/9Z Regime (I_3)";
+  document.getElementById("lblDanger").textContent = tr ? "Sınır Tehlike İndeksi" : "Boundary Danger Index";
+  document.getElementById("lblLatency").textContent = tr ? "WERR Çekirdek Gecikmesi" : "WERR Kernel Latency";
+  document.getElementById("lblIntegrity").textContent = tr ? "Akış Bütünlüğü (Paper 16)" : "Feed Integrity (Paper 16)";
+  document.getElementById("lblTimelineTitle").textContent = tr ? "Maç Olay Zaman Çizelgesi" : "Match Event Timeline";
+  document.getElementById("lblArchTitle").textContent = tr ? "Sistem Mimarisi" : "System Architecture";
 };
 
 requestAnimationFrame(tick);

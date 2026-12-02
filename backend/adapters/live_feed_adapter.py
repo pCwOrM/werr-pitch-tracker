@@ -16,6 +16,44 @@ try:
 except ImportError:  # pragma: no cover
     requests = None
 
+HOME_433_BASE = [
+    (5, 50),
+    (20, 18), (18, 39), (18, 61), (20, 82),
+    (38, 25), (36, 50), (38, 75),
+    (56, 20), (62, 50), (56, 80),
+]
+
+AWAY_433_BASE = [
+    (95, 50),
+    (80, 18), (82, 39), (82, 61), (80, 82),
+    (62, 25), (64, 50), (62, 75),
+    (44, 20), (38, 50), (44, 80),
+]
+
+
+def synthesize_tactical_players(
+    bx: float, by: float, t_sec: float = 0.0, home_count: int = 11, away_count: int = 11
+) -> List[Dict[str, Any]]:
+    shift_x = (bx - 50.0) * 0.34
+    shift_y = (by - 50.0) * 0.22
+    players: List[Dict[str, Any]] = []
+
+    for i in range(max(7, min(11, home_count))):
+        px, py = HOME_433_BASE[i]
+        is_gk = i == 0
+        x = px if is_gk else max(4.0, min(96.0, px + shift_x + math.sin(t_sec * 1.1 + i) * 1.8))
+        y = max(38.0, min(62.0, py + (by - 50.0) * 0.2)) if is_gk else max(5.0, min(95.0, py + shift_y + math.cos(t_sec * 0.9 + i) * 2.0))
+        players.append({"id": f"H{i+1}", "team": "home", "num": i + 1, "x": round(x, 2), "y": round(y, 2)})
+
+    for i in range(max(7, min(11, away_count))):
+        px, py = AWAY_433_BASE[i]
+        is_gk = i == 0
+        x = px if is_gk else max(4.0, min(96.0, px + shift_x + math.sin(t_sec * 1.05 + i + 3) * 1.8))
+        y = max(38.0, min(62.0, py + (by - 50.0) * 0.2)) if is_gk else max(5.0, min(95.0, py + shift_y + math.cos(t_sec * 0.95 + i + 3) * 2.0))
+        players.append({"id": f"A{i+1}", "team": "away", "num": i + 1, "x": round(x, 2), "y": round(y, 2)})
+
+    return players
+
 
 def _map_event_to_pitch(event_type: str, is_home: bool, t_sec: float) -> tuple[float, float]:
     """Maps a match event + team direction to realistic normalized [0..100] coordinates."""
@@ -138,7 +176,19 @@ def fetch_sportmonks_ball_coordinates(fixture_id: int, api_token: Optional[str] 
     home_name = next((p.get("name") for p in parts if p.get("meta", {}).get("location") == "home"), "Home")
     away_name = next((p.get("name") for p in parts if p.get("meta", {}).get("location") == "away"), "Away")
 
+    home_goals = 0
+    away_goals = 0
+    for sc in data.get("scores") or []:
+        if sc.get("description") in ("CURRENT", "2ND_HALF", "1ST_HALF", "FT"):
+            part = sc.get("score", {}).get("participant")
+            goals_val = int(sc.get("score", {}).get("goals") or 0)
+            if part == "home":
+                home_goals = max(home_goals, goals_val)
+            elif part == "away":
+                away_goals = max(away_goals, goals_val)
+
     coords = data.get("ballcoordinates") or data.get("ballCoordinates") or []
+    now_t = time.time()
     if coords:
         latest = coords[-1]
         bx = max(0.0, min(100.0, float(latest.get("x", 50.0))))
@@ -146,7 +196,6 @@ def fetch_sportmonks_ball_coordinates(fixture_id: int, api_token: Optional[str] 
         minute = int(float(latest.get("timer", 0)))
         period = "1H" if int(latest.get("period_id", 1)) == 1 else "2H"
     else:
-        now_t = time.time()
         bx, by = _map_event_to_pitch("pass", True, now_t)
         minute = 0
         period = "1H"
@@ -160,8 +209,9 @@ def fetch_sportmonks_ball_coordinates(fixture_id: int, api_token: Optional[str] 
         "period": period,
         "minute": minute,
         "second": 0,
+        "score": {"home": home_goals, "away": away_goals},
         "ball": {"x": round(bx, 3), "y": round(by, 3), "z": 0.0, "vx": 0.0, "vy": 0.0},
-        "players": [],
+        "players": synthesize_tactical_players(bx, by, now_t),
         "events": [],
     }
 
@@ -234,7 +284,8 @@ def fetch_apifootball_live(fixture_id: int, api_key: Optional[str] = None) -> Op
             }
         )
 
-    bx, by = _map_event_to_pitch(last_ev_type, last_is_home, time.time())
+    now_t = time.time()
+    bx, by = _map_event_to_pitch(last_ev_type, last_is_home, now_t)
     return {
         "version": "1.0",
         "match_id": f"APIFB-{fixture_id}",
@@ -249,7 +300,7 @@ def fetch_apifootball_live(fixture_id: int, api_key: Optional[str] = None) -> Op
             "away": int(goals.get("away") or 0),
         },
         "ball": {"x": round(bx, 3), "y": round(by, 3), "z": 0.0, "vx": 0.0, "vy": 0.0},
-        "players": [],
+        "players": synthesize_tactical_players(bx, by, now_t),
         "events": mapped_events,
     }
 
@@ -265,6 +316,6 @@ def generate_synthetic_frame(t_sec: float) -> Dict[str, Any]:
         "minute": int(t_sec // 60),
         "second": int(t_sec) % 60,
         "ball": {"x": round(bx, 3), "y": round(by, 3), "z": 0.0, "vx": 0.0, "vy": 0.0},
-        "players": [],
+        "players": synthesize_tactical_players(bx, by, t_sec),
         "events": [],
     }

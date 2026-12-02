@@ -3,6 +3,7 @@ import {
   MatchStateMachine,
   evaluatePitchTelemetry,
   regimeLabel,
+  synthesizeTacticalPlayers,
 } from "../src/werr_pitch_kernel.js";
 import { PitchRenderer } from "../src/pitch_renderer.js";
 import { MatchSimulator } from "../src/match_simulator.js";
@@ -151,7 +152,16 @@ export class WerrPitchTrackerElement extends HTMLElement {
         momH.style.width = `${hp}%`;
         momA.style.width = `${100 - hp}%`;
       }
-      renderer.render({ ball: { ...frame.ball, x: clean.x, y: clean.y }, players: frame.players || [], werr });
+      const players =
+        Array.isArray(frame.players) && frame.players.length > 0
+          ? frame.players
+          : synthesizeTacticalPlayers(
+              { ...frame.ball, x: clean.x, y: clean.y },
+              clean.tSec,
+              snap.players_on_pitch.home,
+              snap.players_on_pitch.away
+            );
+      renderer.render({ ball: { ...frame.ball, x: clean.x, y: clean.y }, players, werr });
     };
 
     const stopStreams = () => {

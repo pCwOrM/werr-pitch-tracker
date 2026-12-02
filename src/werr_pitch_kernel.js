@@ -12,6 +12,51 @@ export const FIFA_LENGTH_M = 105.0;
 export const FIFA_WIDTH_M = 68.0;
 export const MAX_BALL_SPEED_MPS = 45.0;
 
+const HOME_433_BASE = [
+  [5, 50],
+  [20, 18], [18, 39], [18, 61], [20, 82],
+  [38, 25], [36, 50], [38, 75],
+  [56, 20], [62, 50], [56, 80],
+];
+
+const AWAY_433_BASE = [
+  [95, 50],
+  [80, 18], [82, 39], [82, 61], [80, 82],
+  [62, 25], [64, 50], [62, 75],
+  [44, 20], [38, 50], [44, 80],
+];
+
+/**
+ * Generates ball-reactive 4-3-3 tactical player positions when an event-only
+ * or ball-coordinate-only feed (e.g. Sportmonks / API-Football) omits optical players.
+ */
+export function synthesizeTacticalPlayers(ball, tSec = 0, homeCount = 11, awayCount = 11) {
+  const bx = Number(ball?.x ?? 50);
+  const by = Number(ball?.y ?? 50);
+  const shiftX = (bx - 50) * 0.34;
+  const shiftY = (by - 50) * 0.22;
+  const players = [];
+
+  const hLimit = Math.max(7, Math.min(11, homeCount));
+  for (let i = 0; i < hLimit; i++) {
+    const [px, py] = HOME_433_BASE[i];
+    const isGK = i === 0;
+    const x = isGK ? px : Math.max(4, Math.min(96, px + shiftX + Math.sin(tSec * 1.1 + i) * 1.8));
+    const y = isGK ? Math.max(38, Math.min(62, py + (by - 50) * 0.2)) : Math.max(5, Math.min(95, py + shiftY + Math.cos(tSec * 0.9 + i) * 2.0));
+    players.push({ id: `H${i + 1}`, team: "home", num: i + 1, x: Number(x.toFixed(2)), y: Number(y.toFixed(2)) });
+  }
+
+  const aLimit = Math.max(7, Math.min(11, awayCount));
+  for (let i = 0; i < aLimit; i++) {
+    const [px, py] = AWAY_433_BASE[i];
+    const isGK = i === 0;
+    const x = isGK ? px : Math.max(4, Math.min(96, px + shiftX + Math.sin(tSec * 1.05 + i + 3) * 1.8));
+    const y = isGK ? Math.max(38, Math.min(62, py + (by - 50) * 0.2)) : Math.max(5, Math.min(95, py + shiftY + Math.cos(tSec * 0.95 + i + 3) * 2.0));
+    players.push({ id: `A${i + 1}`, team: "away", num: i + 1, x: Number(x.toFixed(2)), y: Number(y.toFixed(2)) });
+  }
+  return players;
+}
+
 /**
  * Computes 4 quadrant procedural weights (w1, w2, w3, bias) from a 24-byte
  * coordinate seed (cx, cy, zoom) via the quadratic boundary map z_{n+1} = z_n^2 + c.
