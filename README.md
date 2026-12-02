@@ -4,6 +4,10 @@
 
 WERR Pitch Tracker is an open, zero-cost-start live sports visualization and tactical telemetry engine designed for **GitHub Pages (`tracker.werr.io`) + `mechsrv` (Live WebSocket/Adapters) + `pcworm` (Phase 3 Bare-Metal CPU CV)**.
 
+- **Live Portal:** [`https://tracker.werr.io/`](https://tracker.werr.io/)
+- **Live Health / Dual-API Status:** [`https://tracker-ws.werr.io/health`](https://tracker-ws.werr.io/health)
+- **Master Architecture & Value Dossier (TR):** [`docs/WERR_PITCH_TRACKER_MASTER_DOSSIER_TR.html`](https://tracker.werr.io/docs/WERR_PITCH_TRACKER_MASTER_DOSSIER_TR.html) · [`Markdown`](docs/WERR_PITCH_TRACKER_MASTER_DOSSIER_TR.md)
+
 ---
 
 ## Architecture

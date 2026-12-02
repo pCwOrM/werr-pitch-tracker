@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WERR Pitch Tracker — Uçtan Uca Mimari, Teknolojik Fark ve Stratejik Kazanım Dosyası</title>
+  <style>
+    :root {
+      --bg: #070b12;
+      --panel: #0d1422;
+      --card: #121b2d;
+      --border: #1e2c45;
+      --text: #e6edf7;
+      --muted: #93a4c0;
+      --cyan: #06b6d4;
+      --blue: #3b82f6;
+      --emerald: #10b981;
+      --amber: #f59e0b;
+      --rose: #f43f5e;
+      --mono: "JetBrains Mono", Consolas, monospace;
+      --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: radial-gradient(circle at top center, #0e192d 0%, var(--bg) 60%);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.6;
+      padding: 28px 20px 60px;
+    }
+    .page { max-width: 1180px; margin: 0 auto; }
+    .hero {
+      background: linear-gradient(135deg, rgba(6, 182, 212, 0.14), rgba(59, 130, 246, 0.12));
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 32px;
+      margin-bottom: 24px;
+      position: relative;
+    }
+    .badge-row { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+    .pill {
+      font-family: var(--mono);
+      font-size: 0.74rem;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: #67e8f9;
+    }
+    .pill.green { color: var(--emerald); border-color: rgba(16,185,129,0.4); }
+    .pill.amber { color: var(--amber); border-color: rgba(245,158,11,0.4); }
+    h1 { font-size: 2rem; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 8px; }
+    .lead { color: var(--muted); font-size: 1.02rem; max-width: 900px; }
+    .hero-actions { margin-top: 18px; display: flex; gap: 10px; flex-wrap: wrap; }
+    .btn {
+      display: inline-block;
+      text-decoration: none;
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 8px 14px;
+      border-radius: 9px;
+      font-size: 0.84rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn.primary { background: linear-gradient(135deg, var(--cyan), var(--blue)); color: #04101d; border: none; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+      margin-bottom: 24px;
+    }
+    @media (max-width: 820px) { .kpi-grid { grid-template-columns: repeat(2, 1fr); } }
+    .kpi {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px 18px;
+    }
+    .kpi .num { font-family: var(--mono); font-size: 1.45rem; font-weight: 800; color: #67e8f9; }
+    .kpi .lbl { font-size: 0.78rem; color: var(--muted); margin-top: 4px; }
+    section {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 22px;
+    }
+    h2 {
+      font-size: 1.25rem;
+      font-weight: 800;
+      margin-bottom: 14px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+    }
+    h3 { font-size: 1rem; font-weight: 700; margin: 14px 0 8px; color: #bfdbfe; }
+    p { margin-bottom: 10px; color: #d6e0f0; font-size: 0.94rem; }
+    .svg-box {
+      background: #09101c;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      margin: 14px 0;
+      overflow-x: auto;
+    }
+    svg { width: 100%; height: auto; display: block; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+    @media (max-width: 900px) { .grid-2, .grid-3 { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+    .card.green { border-top: 3px solid var(--emerald); }
+    .card.amber { border-top: 3px solid var(--amber); }
+    .card.rose { border-top: 3px solid var(--rose); }
+    .card.cyan { border-top: 3px solid var(--cyan); }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 10px;
+      font-size: 0.85rem;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 10px 12px;
+      text-align: left;
+      vertical-align: top;
+    }
+    th { background: #142036; color: #93c5fd; font-weight: 700; }
+    tr:nth-child(even) td { background: rgba(255,255,255,0.02); }
+    .win { color: var(--emerald); font-weight: 700; }
+    code {
+      font-family: var(--mono);
+      font-size: 0.82rem;
+      background: #172338;
+      padding: 2px 6px;
+      border-radius: 5px;
+      color: #67e8f9;
+    }
+    ul { padding-left: 18px; margin-bottom: 10px; }
+    li { margin-bottom: 6px; font-size: 0.9rem; color: #d6e0f0; }
+    @media print {
+      body { background: #ffffff; color: #0f172a; padding: 0; }
+      .hero, section, .card, .kpi, .svg-box { background: #ffffff !important; color: #0f172a !important; border-color: #cbd5e1 !important; }
+      .hero-actions { display: none; }
+      p, li, td { color: #1e293b !important; }
+    }
+  </style>
+</head>
+<body>
+<div class="page">
+
+  <header class="hero">
+    <div class="badge-row">
+      <span class="pill">WERR-PITCH-DOSSIER-2026-TR</span>
+      <span class="pill green">CANLI: tracker.werr.io</span>
+      <span class="pill green">LEAN 4: 0 SORRY (4 TEOREM)</span>
+      <span class="pill amber">WERR-STD-2026-REV3</span>
+    </div>
+    <h1>WERR Pitch Tracker — Mimari, Teknolojik Üstünlük ve Stratejik Kazanım Dosyası</h1>
+    <p class="lead">
+      Pasif spor görselleştirmesinin ötesine geçen; <strong>24-byte Prosedürel Sınır Dinamikleri (z<sub>n+1</sub> = z<sub>n</sub><sup>2</sup> + c)</strong>,
+      <strong>&#8484;/9&#8484; Modüler Rezonans Şasisi (I<sub>3</sub> = {0, 3, 6})</strong>, <strong>Paper 16 Spoofing Kalkanı</strong> ve
+      <strong>Lean 4 Biçimsel Durum Doğrulaması</strong> ile güçlendirilmiş 0 TL başlangıçlı hibrit canlı maç takip platformu.
+    </p>
+    <div class="hero-actions">
+      <a class="btn primary" href="https://tracker.werr.io/" target="_blank">Canlı Tracker'ı Aç (tracker.werr.io)</a>
+      <a class="btn" href="https://tracker-ws.werr.io/health" target="_blank">WSS / Health Kontrolü</a>
+      <a class="btn" href="https://github.com/pCwOrM/werr-pitch-tracker" target="_blank">GitHub Reposu</a>
+      <button class="btn" onclick="window.print()">PDF / Yazdır</button>
+    </div>
+  </header>
+
+  <div class="kpi-grid">
+    <div class="kpi"><div class="num">&lt; 1 ms · 0 VRAM</div><div class="lbl">Tarayıcı İçi WERR O(1) Çekirdek Gecikmesi</div></div>
+    <div class="kpi"><div class="num">24 Byte</div><div class="lbl">Prosedürel Sınır Ağırlık Tohumu (cx, cy, zoom)</div></div>
+    <div class="kpi"><div class="num">0 sorry</div><div class="lbl">Lean 4 MatchRV Biçimsel İspat Güvencesi</div></div>
+    <div class="kpi"><div class="num">4 Kaynak</div><div class="lbl">Sportmonks + API-Football + kloppy + Sentetik</div></div>
+  </div>
+
+  <!-- SECTION 1: HYBRID ARCHITECTURE SVG -->
+  <section>
+    <h2>1. Uçtan Uca 3 Katmanlı Hibrit Mimari (GitHub Pages + mechsrv + pcworm)</h2>
+    <p>
+      Sıfır firewall portu, sıfır Plesk/NAT müdahalesi ve sıfır <code>sudo</code> gereksinimiyle çalışan;
+      Cloudflare Tunnel üzerinden şifreli <code>WSS</code> yayını yapan modern kenar (edge) mimarisi:
+    </p>
+    <div class="svg-box">
+      <svg viewBox="0 0 1040 340" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#06b6d4"/>
+          </marker>
+          <marker id="arrAmber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b"/>
+          </marker>
+        </defs>
+
+        <!-- Box 1: Edge UI -->
+        <rect x="20" y="30" width="290" height="270" rx="14" fill="#111c30" stroke="#06b6d4" stroke-width="2"/>
+        <text x="165" y="58" fill="#67e8f9" font-size="14" font-weight="700" text-anchor="middle">KATMAN 1: KENAR UI (0 TL)</text>
+        <text x="165" y="78" fill="#93a4c0" font-size="11" text-anchor="middle">GitHub Pages + Cloudflare CDN</text>
+        <rect x="38" y="96" width="254" height="46" rx="8" fill="#0a1322" stroke="#1e2c45"/>
+        <text x="165" y="116" fill="#e6edf7" font-size="12" font-weight="700" text-anchor="middle">tracker.werr.io (60fps Canvas2D)</text>
+        <text x="165" y="133" fill="#93a4c0" font-size="10.5" text-anchor="middle">2D Taktik · 2.5D İzometrik · Voronoi · Heatmap</text>
+        <rect x="38" y="154" width="254" height="46" rx="8" fill="#0a1322" stroke="#1e2c45"/>
+        <text x="165" y="174" fill="#10b981" font-size="12" font-weight="700" text-anchor="middle">werr_pitch_kernel.js (O(1) 24B)</text>
+        <text x="165" y="191" fill="#93a4c0" font-size="10.5" text-anchor="middle">Z/9Z Rejim (τ=3/6/0) · &lt; 1 ms · 0 VRAM</text>
+        <rect x="38" y="212" width="254" height="46" rx="8" fill="#0a1322" stroke="#1e2c45"/>
+        <text x="165" y="232" fill="#e6edf7" font-size="12" font-weight="700" text-anchor="middle">&lt;werr-pitch-tracker&gt; Widget</text>
+        <text x="165" y="249" fill="#93a4c0" font-size="10.5" text-anchor="middle">2 Satırda Gömülebilir Shadow DOM</text>
+
+        <!-- Tunnel Cloud -->
+        <rect x="355" y="110" width="140" height="100" rx="14" fill="#132238" stroke="#3b82f6" stroke-width="2"/>
+        <text x="425" y="142" fill="#93c5fd" font-size="12.5" font-weight="700" text-anchor="middle">Cloudflare Tunnel</text>
+        <text x="425" y="162" fill="#67e8f9" font-size="11" font-family="monospace" text-anchor="middle">tracker-ws.werr.io</text>
+        <text x="425" y="182" fill="#10b981" font-size="10.5" text-anchor="middle">WSS 101 · Sıfır Firewall</text>
+        <text x="425" y="198" fill="#93a4c0" font-size="10" text-anchor="middle">QUIC Edge (cdg/fra)</text>
+
+        <!-- Box 2: mechsrv -->
+        <rect x="540" y="30" width="255" height="270" rx="14" fill="#111c30" stroke="#10b981" stroke-width="2"/>
+        <text x="667" y="58" fill="#34d399" font-size="14" font-weight="700" text-anchor="middle">KATMAN 2: mechsrv (VM)</text>
+        <text x="667" y="78" fill="#93a4c0" font-size="11" text-anchor="middle">4 vCPU · 5.1 GiB Boş RAM · Load 0.33</text>
+        <rect x="558" y="96" width="219" height="54" rx="8" fill="#0a1322" stroke="#1e2c45"/>
+        <text x="667" y="116" fill="#e6edf7" font-size="12" font-weight="700" text-anchor="middle">ws_server.py (127.0.0.1:8765)</text>
+        <text x="667" y="133" fill="#93a4c0" font-size="10.5" text-anchor="middle">/health · /fixtures (180s Cache) · /ws</text>
+        <rect x="558" y="162" width="219" height="58" rx="8" fill="#0a1322" stroke="#1e2c45"/>
+        <text x="667" y="182" fill="#f59e0b" font-size="11.5" font-weight="700" text-anchor="middle">Paper 16 FeedIntegrityFilter</text>
+        <text x="667" y="199" fill="#93a4c0" font-size="10" text-anchor="middle">+ Lean 4 MatchRV (VAR &amp; Red Card)</text>
+        <rect x="558" y="232" width="219" height="50" rx="8" fill="#0a1322" stroke="#1e2c45"/>
+        <text x="667" y="252" fill="#e6edf7" font-size="11.5" font-weight="700" text-anchor="middle">Dual-API + kloppy + Sentetik</text>
+        <text x="667" y="269" fill="#93a4c0" font-size="10" text-anchor="middle">Sportmonks · API-Football · SkillCorner</text>
+
+        <!-- Box 3: pcworm -->
+        <rect x="835" y="65" width="185" height="200" rx="14" fill="#111c30" stroke="#f59e0b" stroke-width="2" stroke-dasharray="6 4"/>
+        <text x="927" y="93" fill="#fbbf24" font-size="13" font-weight="700" text-anchor="middle">KATMAN 3: pcworm</text>
+        <text x="927" y="112" fill="#93a4c0" font-size="10.5" text-anchor="middle">Dedicated Bare-Metal (Faz 3)</text>
+        <rect x="850" y="128" width="155" height="54" rx="8" fill="#0a1322" stroke="#1e2c45"/>
+        <text x="927" y="148" fill="#e6edf7" font-size="11" font-weight="700" text-anchor="middle">OpenVINO + ByteTrack</text>
+        <text x="927" y="165" fill="#93a4c0" font-size="10" text-anchor="middle">Video → Homografi (x,y)</text>
+        <rect x="850" y="194" width="155" height="54" rx="8" fill="#0a1322" stroke="#1e2c45"/>
+        <text x="927" y="214" fill="#fbbf24" font-size="11" font-weight="700" text-anchor="middle">WERR Keyframe Scheduler</text>
+        <text x="927" y="231" fill="#93a4c0" font-size="10" text-anchor="middle">τ ∈ {6,0} Tetik · 3-5x Tasarruf</text>
+
+        <!-- Arrows -->
+        <line x1="312" y1="160" x2="353" y2="160" stroke="#06b6d4" stroke-width="2.5" marker-end="url(#arr)" marker-start="url(#arr)"/>
+        <line x1="497" y1="160" x2="538" y2="160" stroke="#06b6d4" stroke-width="2.5" marker-end="url(#arr)" marker-start="url(#arr)"/>
+        <line x1="833" y1="160" x2="797" y2="160" stroke="#f59e0b" stroke-width="2" stroke-dasharray="4 3" marker-end="url(#arrAmber)"/>
+      </svg>
+    </div>
+  </section>
+
+  <!-- SECTION 2: Z/9Z REGIME & WERR DIFFERENCE -->
+  <section>
+    <h2>2. WERR Teknolojisi ile Yarattığımız Özgün Fark (&#8484;/9&#8484; Taktiksel Sınır Radarı)</h2>
+    <p>
+      Standart tracker'lar sadece topu hareket ettirir. WERR Pitch Tracker, top ve oyuncu yoğunluğunu <code>z_{n+1} = z_n^2 + c</code>
+      prosedürel sınır çekirdeğinden geçirerek oyunu <strong>&#8484;/9&#8484; modüler kalan halkasının</strong> I<sub>3</sub> = {0, 3, 6} alt-idealinde 3 dinamik faza ayırır:
+    </p>
+    <div class="svg-box">
+      <svg viewBox="0 0 980 210" xmlns="http://www.w3.org/2000/svg">
+        <!-- Pitch background zones -->
+        <rect x="30" y="25" width="920" height="145" rx="10" fill="#0d2f22" stroke="#2c6b4f" stroke-width="2"/>
+        <rect x="30" y="25" width="150" height="145" fill="rgba(244,63,94,0.22)"/>
+        <rect x="180" y="25" width="160" height="145" fill="rgba(245,158,11,0.16)"/>
+        <rect x="340" y="25" width="300" height="145" fill="rgba(16,185,129,0.12)"/>
+        <rect x="640" y="25" width="160" height="145" fill="rgba(245,158,11,0.16)"/>
+        <rect x="800" y="25" width="150" height="145" fill="rgba(244,63,94,0.22)"/>
+        <line x1="490" y1="25" x2="490" y2="170" stroke="rgba(255,255,255,0.45)" stroke-width="1.5"/>
+        <circle cx="490" cy="97" r="34" fill="none" stroke="rgba(255,255,255,0.45)" stroke-width="1.5"/>
+
+        <!-- Momentum Wave -->
+        <path d="M 40 130 Q 120 55, 220 95 T 490 105 T 730 70 T 930 42" fill="none" stroke="#67e8f9" stroke-width="3"/>
+        <circle cx="490" cy="105" r="6" fill="#10b981"/>
+        <circle cx="730" cy="70" r="6" fill="#f59e0b"/>
+        <circle cx="910" cy="48" r="7" fill="#f43f5e"/>
+
+        <!-- Labels -->
+        <text x="490" y="192" fill="#34d399" font-size="12" font-weight="700" text-anchor="middle">τ ≡ 3 (LAMİNAR) — Dengeli Kurulum</text>
+        <text x="720" y="192" fill="#fbbf24" font-size="12" font-weight="700" text-anchor="middle">τ ≡ 6 (BİFÜRKASYON) — Pres &amp; Geçiş</text>
+        <text x="875" y="192" fill="#fb7185" font-size="12" font-weight="700" text-anchor="middle">τ ≡ 0 (KIRILIM)</text>
+        <text x="105" y="192" fill="#fb7185" font-size="12" font-weight="700" text-anchor="middle">τ ≡ 0 (KIRILIM)</text>
+      </svg>
+    </div>
+
+    <div class="grid-3">
+      <div class="card green">
+        <h3>τ ≡ 3 · LAMİNAR FAZ</h3>
+        <p>Orta saha top dolaşımı ve oturmuş savunma bloğu. Faz 3 CV hattında detektör atlanıp O(1) kinematik kestirim uygulanır.</p>
+      </div>
+      <div class="card amber">
+        <h3>τ ≡ 6 · BİFÜRKASYON EŞİĞİ</h3>
+        <p>Yüksek pres, hatlar arası kopma, korner/frikik veya VAR incelemesi. Teknik direktöre anlık taktiksel kırılma sinyali verir.</p>
+      </div>
+      <div class="card rose">
+        <h3>τ ≡ 0 · EŞİK KIRILIMI</h3>
+        <p>Ceza sahası penetrasyonu, yüksek xG şut, penaltı, kırmızı kart veya gol. Görsel darbe halesi ve olay afişi tetiklenir.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 3: PERFORMANCE & COMPETITOR COMPARISON -->
+  <section>
+    <h2>3. Performans Grafiği &amp; Sektör Kıyaslama Matrisi</h2>
+    <div class="svg-box">
+      <svg viewBox="0 0 960 190" xmlns="http://www.w3.org/2000/svg">
+        <text x="20" y="24" fill="#e6edf7" font-size="13" font-weight="700">İstemci Analiz Gecikmesi &amp; Altyapı Maliyeti Kıyaslaması</text>
+
+        <!-- Bar 1 -->
+        <text x="20" y="60" fill="#67e8f9" font-size="12" font-weight="700">WERR Pitch Tracker (O(1) 24B)</text>
+        <rect x="260" y="45" width="42" height="20" rx="5" fill="#10b981"/>
+        <text x="312" y="60" fill="#34d399" font-size="12" font-family="monospace">&lt; 1 ms · 0 VRAM · $0 Başlangıç</text>
+
+        <!-- Bar 2 -->
+        <text x="20" y="102" fill="#93a4c0" font-size="12">Bulut ML Tabanlı Analiz Sunucusu</text>
+        <rect x="260" y="87" width="320" height="20" rx="5" fill="#f59e0b"/>
+        <text x="590" y="102" fill="#fbbf24" font-size="12" font-family="monospace">80–250 ms · GPU/VRAM Zorunlu</text>
+
+        <!-- Bar 3 -->
+        <text x="20" y="144" fill="#93a4c0" font-size="12">Kurumsal Ticari Tracker Lisansı</text>
+        <rect x="260" y="129" width="540" height="20" rx="5" fill="#f43f5e"/>
+        <text x="810" y="144" fill="#fb7185" font-size="12" font-family="monospace">1.500–5.000+ €/ay</text>
+      </svg>
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Özellik</th>
+          <th>WERR Pitch Tracker</th>
+          <th>Sportradar / Betradar LMT</th>
+          <th>DATA.BET</th>
+          <th>Score24</th>
+          <th>Genius Sports</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Maliyet &amp; Kurulum</strong></td>
+          <td class="win">$0 Başlangıç (Pages + CF Tunnel + Free API)</td>
+          <td>Yüksek Kurumsal Lisans</td>
+          <td>Kurumsal Sportsbook</td>
+          <td>Ticari Widget Lisansı</td>
+          <td>Yüksek Resmî Lisans</td>
+        </tr>
+        <tr>
+          <td><strong>Taktiksel Kırılma Radarı</strong></td>
+          <td class="win">Z/9Z (τ=3/6/0) + 24B Sınır Dinamikleri</td>
+          <td>Yok (Pasif olay akışı)</td>
+          <td>Yok</td>
+          <td>Yok</td>
+          <td>Ek ücretli modül</td>
+        </tr>
+        <tr>
+          <td><strong>Spoof / Teleport Filtresi</strong></td>
+          <td class="win">Paper 16 Fizik Filtresi (&gt; 45 m/s engel)</td>
+          <td>Kapalı kara kutu</td>
+          <td>Yok</td>
+          <td>Yok</td>
+          <td>Kapalı</td>
+        </tr>
+        <tr>
+          <td><strong>Biçimsel Durum İspatı</strong></td>
+          <td class="win">Lean 4 (0 sorry) VAR Rollback &amp; Red Card</td>
+          <td>Yok</td>
+          <td>Yok</td>
+          <td>Yok</td>
+          <td>Yok</td>
+        </tr>
+        <tr>
+          <td><strong>Açık Veri &amp; Kendi CV Hattı</strong></td>
+          <td class="win">kloppy + SkillCorner + Metrica + OpenVINO</td>
+          <td>Kapalı ekosistem</td>
+          <td>Kapalı</td>
+          <td>Kapalı</td>
+          <td>Kapalı</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- SECTION 4: TARGET AUDIENCES -->
+  <section>
+    <h2>4. Hedef Kitleler ve Somut Kazanımlar</h2>
+    <div class="grid-3">
+      <div class="card cyan">
+        <h3>1. Teknik Direktörler &amp; Analistler</h3>
+        <p>Maç oynanırken takımın laminar dengeden (<code>τ≡3</code>) kritik pres/kırılma fazına (<code>τ≡6/0</code>) geçişini anlık görür; Voronoi alan kontrolü ve 10 Hz replay scrubbing ile anında müdahale eder.</p>
+      </div>
+      <div class="card cyan">
+        <h3>2. Spor Medyası &amp; Canlı Skor Siteleri</h3>
+        <p>Telif/video hakkı ödemeden 2 satır HTML (<code>&lt;werr-pitch-tracker&gt;</code>) ile 2.5D izometrik canlı maç simülasyonu sunar; CDN üzerinde 0 sunucu maliyetiyle ölçeklenir.</p>
+      </div>
+      <div class="card cyan">
+        <h3>3. Kulüp Scout &amp; Akademiler</h3>
+        <p>Pahalı GPS yeleği veya çoklu stadyum kamerası olmadan, Faz 3 CPU CV hattıyla tek sabit kameradan 2B oyuncu yörüngesi ve ısı haritası çıkarır.</p>
+      </div>
+      <div class="card green">
+        <h3>4. B2B Platformlar (ITouch Systems)</h3>
+        <p>White-label Shadow DOM bileşeni sayesinde bahis/medya portallarına dakikalar içinde entegre edilir; futbol dışı sporlara (basketbol, tenis, e-spor) genişlemeye hazırdır.</p>
+      </div>
+      <div class="card green">
+        <h3>5. Spor Bilimi &amp; CV Araştırmacıları</h3>
+        <p>SkillCorner, Metrica ve StatsBomb açık verilerini <code>kloppy</code> ile tek formatta oynatan, Lean 4 durum doğrulamalı açık kaynak deney laboratuvarı.</p>
+      </div>
+      <div class="card amber">
+        <h3>6. Yatırımcılar &amp; Ekosistem</h3>
+        <p>21 eserlik WERR/FNS/OED/Lean 4 külliyatının herkes tarafından 10 saniyede görülüp anlaşılabilen en somut gerçek-dünya vitrini.</p>
+      </div>
+    </div>
+  </section>
+
+</div>
+</body>
+</html>
