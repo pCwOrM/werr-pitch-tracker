@@ -39,6 +39,7 @@ from backend.adapters.live_feed_adapter import (
     generate_synthetic_frame,
     list_apifootball_fixtures,
     list_sportmonks_fixtures,
+    synthesize_tactical_players,
 )
 from backend.werr_pitch_kernel import (
     FeedIntegrityFilter,
@@ -341,6 +342,9 @@ async def stream_handler(websocket: Any, legacy_path: Optional[str] = None) -> N
 
         else:
             t_sec = 0.0
+            stream_t: Optional[float] = None
+            live_bx = 50.0
+            live_by = 50.0
             poll_tick = 0
             cached_live_frame: Optional[Dict[str, Any]] = None
             active_provider = provider
@@ -370,14 +374,31 @@ async def stream_handler(websocket: Any, legacy_path: Optional[str] = None) -> N
 
                     if cached_live_frame is not None:
                         frame = dict(cached_live_frame)
-                        bx = float(frame["ball"]["x"])
-                        by = float(frame["ball"]["y"])
+                        api_t = float(frame.get("t_sec", 0.0))
+                        if stream_t is None:
+                            stream_t = api_t
+                            live_bx = float(frame["ball"]["x"])
+                            live_by = float(frame["ball"]["y"])
+                        else:
+                            stream_t = round(max(stream_t + 0.1, api_t), 3)
+
+                        # Smooth ball motion around API anchor (~10-14 m/s, well under 45 m/s)
+                        anchor_x = float(frame["ball"]["x"])
+                        anchor_y = float(frame["ball"]["y"])
+                        target_x = max(5.0, min(95.0, anchor_x + 14.0 * math.sin(stream_t * 0.55) + 6.0 * math.cos(stream_t * 0.23)))
+                        target_y = max(6.0, min(94.0, anchor_y + 12.0 * math.cos(stream_t * 0.72)))
+                        live_bx += (target_x - live_bx) * 0.18
+                        live_by += (target_y - live_by) * 0.18
+
                         frame["ball"] = {
                             **frame["ball"],
-                            "x": round(max(2.0, min(98.0, bx + 4.0 * math.sin(t_sec * 0.7))), 3),
-                            "y": round(max(4.0, min(96.0, by + 6.0 * math.cos(t_sec * 0.9))), 3),
+                            "x": round(live_bx, 3),
+                            "y": round(live_by, 3),
                         }
-                        frame["t_sec"] = max(t_sec, float(frame.get("t_sec", t_sec)))
+                        frame["players"] = synthesize_tactical_players(live_bx, live_by, stream_t)
+                        frame["t_sec"] = stream_t
+                        frame["minute"] = max(int(frame.get("minute", 0)), int(stream_t // 60))
+                        frame["second"] = int(stream_t) % 60
                         new_events = [ev for ev in frame.get("events", []) if ev["id"] not in sent_event_ids]
                         for ev in new_events:
                             sent_event_ids.add(ev["id"])

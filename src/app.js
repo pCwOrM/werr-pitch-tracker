@@ -297,8 +297,11 @@ async function fetchLiveFixtures() {
   const httpBase = baseUrl.replace(/^wss:/, "https:").replace(/^ws:/, "http:").replace(/\/ws.*$/, "");
   const sel = document.getElementById("wsFixtureSelect");
   sel.innerHTML = `<option value="">${lang === "tr" ? "Yükleniyor..." : "Loading..."}</option>`;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 12000);
   try {
-    const r = await fetch(`${httpBase}/fixtures?provider=all`);
+    const r = await fetch(`${httpBase}/fixtures?provider=all`, { signal: ctrl.signal });
+    clearTimeout(timer);
     const data = await r.json();
     const list = data.fixtures || [];
     fixturesLoaded = true;
@@ -316,6 +319,7 @@ async function fetchLiveFixtures() {
         )
         .join("");
   } catch (_) {
+    clearTimeout(timer);
     sel.innerHTML = `<option value="">${lang === "tr" ? "Yüklenemedi" : "Fetch failed"}</option>`;
     const board = document.getElementById("fixtureBoardList");
     if (board) board.innerHTML = `<div style="font-size:0.78rem;color:var(--text-muted);">${lang === "tr" ? "Fikstür yüklenemedi" : "Could not load fixtures"}</div>`;
