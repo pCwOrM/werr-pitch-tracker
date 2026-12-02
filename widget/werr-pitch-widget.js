@@ -56,9 +56,9 @@ export class WerrPitchTrackerElement extends HTMLElement {
         .toolbar { display: ${showPicker ? "flex" : "none"}; gap: 6px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
         select, button {
           background: ${bgCard}; color: ${textMain}; border: 1px solid ${border};
-          border-radius: 7px; padding: 5px 8px; font-size: 11.5px; font-weight: 600; cursor: pointer;
+          border-radius: 7px; padding: 6px 8px; font-size: 11.5px; font-weight: 600; cursor: pointer; min-height: 34px;
         }
-        select { flex: 1; min-width: 150px; }
+        select { flex: 1 1 140px; min-width: 0; max-width: 100%; }
         button:hover { border-color: #06b6d4; }
         .hdr { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 13px; font-weight: 700; gap: 8px; }
         .teams { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

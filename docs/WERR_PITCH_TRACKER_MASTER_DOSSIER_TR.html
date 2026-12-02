@@ -164,6 +164,14 @@
       size: A4;
       margin: 12mm;
     }
+    .table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    @media (max-width: 640px) {
+      body { padding: 14px 10px 40px; overflow-x: hidden; }
+      .hero { padding: 18px; }
+      h1 { font-size: 1.38rem; }
+      section { padding: 16px 12px; }
+      .kpi .num { font-size: 1.15rem; }
+    }
     @media print {
       * {
         -webkit-print-color-adjust: exact !important;
@@ -396,6 +404,7 @@
       </svg>
     </div>
 
+    <div class="table-wrap">
     <table>
       <thead>
         <tr>
@@ -450,6 +459,7 @@
         </tr>
       </tbody>
     </table>
+    </div>
   </section>
 
   <!-- SECTION 4: TARGET AUDIENCES -->
