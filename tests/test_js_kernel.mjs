@@ -1,0 +1,51 @@
+import assert from "node:assert/strict";
+import {
+  FeedIntegrityFilter,
+  MatchStateMachine,
+  classifyZMod9Regime,
+  computeProceduralWeights,
+  evaluatePitchTelemetry,
+  isResonantSubidealI3,
+} from "../src/werr_pitch_kernel.js";
+
+// 1. Procedural weights determinism & bounds
+const wA = computeProceduralWeights(-0.745, 0.186, 2.4, 16, 24);
+const wB = computeProceduralWeights(-0.745, 0.186, 2.4, 16, 24);
+assert.equal(wA.w1, wB.w1);
+assert.equal(wA.bias, wB.bias);
+assert.ok(wA.w1 >= -3 && wA.w1 <= 3);
+
+// 2. Z/9Z I_3 closure
+for (const reg of [
+  classifyZMod9Regime(0.2, 0.01, 50, null),
+  classifyZMod9Regime(0.5, 0.05, 60, null),
+  classifyZMod9Regime(0.8, 0.1, 92, null),
+  classifyZMod9Regime(0.3, 0.0, 50, "goal"),
+]) {
+  assert.ok(isResonantSubidealI3(reg));
+}
+
+// 3. Paper 16 FeedIntegrityFilter
+const flt = new FeedIntegrityFilter();
+assert.equal(flt.filter(1.0, 50, 50, true).integrity_ok, true);
+const tp = flt.filter(1.05, 95, 50, false);
+assert.equal(tp.integrity_ok, false);
+assert.equal(tp.reason, "ball_teleport_spike");
+assert.equal(tp.x, 50);
+
+// 4. MatchStateMachine VAR rollback & red card lower bound
+const sm = new MatchStateMachine();
+sm.applyEvent({ type: "goal", team: "home", t_sec: 120 });
+assert.equal(sm.homeScore, 1);
+sm.applyEvent({ type: "var_rollback", team: "home", t_sec: 135 });
+assert.equal(sm.homeScore, 0);
+for (let i = 0; i < 6; i++) {
+  sm.applyEvent({ type: "red_card", team: "away", t_sec: 200 + i });
+}
+assert.equal(sm.awayPlayers, 7);
+
+// 5. Telemetry evaluation
+const tel = evaluatePitchTelemetry({ x: 88, y: 50 }, [{ team: "home", x: 85, y: 49 }]);
+assert.ok([0, 3, 6].includes(tel.regime_mod9));
+
+console.log("ALL JS KERNEL TESTS PASSED");

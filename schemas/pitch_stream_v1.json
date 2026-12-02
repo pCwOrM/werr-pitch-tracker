@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tracker.werr.io/schemas/pitch_stream_v1.json",
+  "title": "PitchStream v1.0",
+  "description": "Canonical WERR Pitch Tracker schema for 10-25 Hz spatio-temporal tracking frames, 1 Hz match events, and Z/9Z Procedural Boundary Dynamics telemetry in normalized FIFA 105m x 68m ([0..100, 0..100]) coordinates.",
+  "type": "object",
+  "required": ["version", "match_id", "t_sec", "period", "minute", "second", "score", "ball"],
+  "properties": {
+    "version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "match_id": {
+      "type": "string"
+    },
+    "t_sec": {
+      "type": "number",
+      "minimum": 0
+    },
+    "period": {
+      "type": "string",
+      "enum": ["1H", "HT", "2H", "FT"]
+    },
+    "minute": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "second": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 59
+    },
+    "score": {
+      "type": "object",
+      "required": ["home", "away"],
+      "properties": {
+        "home": { "type": "integer", "minimum": 0 },
+        "away": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "players_on_pitch": {
+      "type": "object",
+      "properties": {
+        "home": { "type": "integer", "minimum": 7, "maximum": 11 },
+        "away": { "type": "integer", "minimum": 7, "maximum": 11 }
+      }
+    },
+    "ball": {
+      "type": "object",
+      "required": ["x", "y"],
+      "properties": {
+        "x": { "type": "number", "minimum": 0, "maximum": 100 },
+        "y": { "type": "number", "minimum": 0, "maximum": 100 },
+        "z": { "type": "number", "minimum": 0 },
+        "vx": { "type": "number" },
+        "vy": { "type": "number" }
+      }
+    },
+    "players": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "team", "num", "x", "y"],
+        "properties": {
+          "id": { "type": "string" },
+          "team": { "type": "string", "enum": ["home", "away"] },
+          "num": { "type": "integer", "minimum": 1, "maximum": 99 },
+          "x": { "type": "number", "minimum": 0, "maximum": 100 },
+          "y": { "type": "number", "minimum": 0, "maximum": 100 }
+        }
+      }
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "type", "team", "t_sec", "minute"],
+        "properties": {
+          "id": { "type": "string" },
+          "type": {
+            "type": "string",
+            "enum": [
+              "kickoff",
+              "pass",
+              "shot",
+              "goal",
+              "corner",
+              "free_kick",
+              "penalty",
+              "yellow_card",
+              "red_card",
+              "var_check",
+              "var_rollback",
+              "dangerous_attack",
+              "half_time",
+              "full_time"
+            ]
+          },
+          "team": { "type": "string", "enum": ["home", "away", "neutral"] },
+          "t_sec": { "type": "number", "minimum": 0 },
+          "minute": { "type": "integer", "minimum": 0 },
+          "x": { "type": "number", "minimum": 0, "maximum": 100 },
+          "y": { "type": "number", "minimum": 0, "maximum": 100 },
+          "label": { "type": "string" }
+        }
+      }
+    },
+    "werr": {
+      "type": "object",
+      "required": ["regime_mod9", "pressure_home", "pressure_away", "danger_index", "integrity_ok", "latency_ms"],
+      "properties": {
+        "regime_mod9": { "type": "integer", "enum": [0, 3, 6] },
+        "pressure_home": { "type": "number", "minimum": 0, "maximum": 1 },
+        "pressure_away": { "type": "number", "minimum": 0, "maximum": 1 },
+        "danger_index": { "type": "number", "minimum": 0, "maximum": 1 },
+        "integrity_ok": { "type": "boolean" },
+        "latency_ms": { "type": "number", "minimum": 0 }
+      }
+    }
+  }
+}

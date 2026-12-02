@@ -1,0 +1,7 @@
+{
+  "name": "werr-pitch-tracker",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "description": "WERR Pitch Tracker — 2D/2.5D Live Match Telemetry & Z/9Z Procedural Boundary Radar"
+}

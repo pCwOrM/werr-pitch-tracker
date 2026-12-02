@@ -1,0 +1,86 @@
+import json
+import math
+import unittest
+from pathlib import Path
+
+from backend.adapters.kloppy_adapter import load_pitchstream_json
+from backend.werr_pitch_kernel import (
+    FeedIntegrityFilter,
+    MatchStateMachine,
+    classify_zmod9_regime,
+    compute_procedural_weights,
+    constructive_inverse_mod,
+    evaluate_pitch_telemetry,
+    is_resonant_subideal_i3,
+)
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class TestWerrPitchKernel(unittest.TestCase):
+    def test_procedural_weights_deterministic_and_bounded(self):
+        r1 = compute_procedural_weights(-0.745, 0.186, 2.4, 16, 24)
+        r2 = compute_procedural_weights(-0.745, 0.186, 2.4, 16, 24)
+        self.assertEqual(r1["w1"], r2["w1"])
+        self.assertEqual(r1["bias"], r2["bias"])
+        for k in ("w1", "w2", "w3", "bias"):
+            self.assertTrue(math.isfinite(r1[k]))
+            self.assertGreaterEqual(r1[k], -3.0)
+            self.assertLessEqual(r1[k], 3.0)
+
+    def test_zmod9_regime_in_i3(self):
+        cases = [
+            (0.20, 0.01, 50.0, None, 3),
+            (0.50, 0.05, 60.0, None, 6),
+            (0.80, 0.10, 92.0, None, 0),
+            (0.30, 0.00, 50.0, "goal", 0),
+            (0.30, 0.00, 50.0, "corner", 6),
+        ]
+        for danger, delta, bx, ev, expected in cases:
+            reg = classify_zmod9_regime(danger, delta, bx, ev)
+            self.assertEqual(reg, expected)
+            self.assertTrue(is_resonant_subideal_i3(reg))
+
+    def test_constructive_inverse_mod9(self):
+        self.assertEqual((2 * constructive_inverse_mod(2, 9)) % 9, 1)
+        self.assertEqual((4 * constructive_inverse_mod(4, 9)) % 9, 1)
+        with self.assertRaises(ValueError):
+            constructive_inverse_mod(3, 9)
+
+    def test_feed_integrity_filter_blocks_teleport_and_backward_time(self):
+        flt = FeedIntegrityFilter()
+        ok1 = flt.filter(1.0, 50.0, 50.0, is_reset=True)
+        self.assertTrue(ok1["integrity_ok"])
+
+        # Teleport 45 units (~47.25m) in 0.05s => ~945 m/s > 45 m/s
+        bad_tp = flt.filter(1.05, 95.0, 50.0, is_reset=False)
+        self.assertFalse(bad_tp["integrity_ok"])
+        self.assertEqual(bad_tp["reason"], "ball_teleport_spike")
+        self.assertEqual(bad_tp["x"], 50.0)
+
+        # Backward timestamp
+        bad_ts = flt.filter(0.9, 51.0, 50.0, is_reset=False)
+        self.assertFalse(bad_ts["integrity_ok"])
+        self.assertEqual(bad_ts["reason"], "non_monotonic_timestamp")
+        self.assertEqual(flt.anomalies_filtered, 2)
+
+    def test_match_state_machine_var_rollback_and_red_card_bound(self):
+        sm = MatchStateMachine()
+        sm.apply_event({"type": "goal", "team": "home", "t_sec": 120})
+        self.assertEqual(sm.home_score, 1)
+        sm.apply_event({"type": "var_rollback", "team": "home", "t_sec": 135})
+        self.assertEqual(sm.home_score, 0)
+
+        for i in range(6):
+            sm.apply_event({"type": "red_card", "team": "away", "t_sec": 200 + i})
+        self.assertEqual(sm.away_players, 7)
+
+    def test_sample_replay_and_telemetry(self):
+        frames = load_pitchstream_json(ROOT / "data" / "sample_match_replay.json")
+        self.assertGreaterEqual(len(frames), 100)
+        tel = evaluate_pitch_telemetry(frames[0]["ball"], frames[0]["players"])
+        self.assertIn(tel["regime_mod9"], (0, 3, 6))
+
+
+if __name__ == "__main__":
+    unittest.main()

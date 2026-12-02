@@ -1,0 +1,17 @@
+[Unit]
+Description=WERR Pitch Tracker WebSocket Stream Service (mechsrv)
+After=network.target
+
+[Service]
+Type=simple
+User=pcworm
+WorkingDirectory=/home/pcworm/werr-pitch-tracker
+Environment="PYTHONPATH=/home/pcworm/werr-pitch-tracker"
+Environment="WS_HOST=127.0.0.1"
+Environment="WS_PORT=8765"
+ExecStart=/usr/bin/python3 -m backend.ws_server
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,13 @@
+{
+  "name": "werr-pitch-ws-fanout",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Ultra-low-RAM WebSocket fan-out relay for mechsrv (tracker.werr.io)",
+  "main": "server.mjs",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

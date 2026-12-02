@@ -1,0 +1,386 @@
+/**
+ * WERR Pitch Kernel (JS / ES Module)
+ * ===================================
+ * Zero-dependency Procedural Boundary Dynamics (z_{n+1} = z_n^2 + c),
+ * Z/9Z Modular Residue Chassis (I_3 = {0, 3, 6}), Paper 16 Feed Integrity Filter,
+ * and Deterministic Match State Machine (MatchRV).
+ *
+ * Parity-verified against backend/werr_pitch_kernel.py.
+ */
+
+export const FIFA_LENGTH_M = 105.0;
+export const FIFA_WIDTH_M = 68.0;
+export const MAX_BALL_SPEED_MPS = 45.0;
+
+/**
+ * Computes 4 quadrant procedural weights (w1, w2, w3, bias) from a 24-byte
+ * coordinate seed (cx, cy, zoom) via the quadratic boundary map z_{n+1} = z_n^2 + c.
+ */
+export function computeProceduralWeights(cx, cy, zoom, res = 16, maxIter = 24) {
+  const scale = 1.0 / zoom;
+  const escapeIters = new Int32Array(res * res);
+  let blackTotal = 0;
+  let escapeSum = 0;
+
+  for (let i = 0; i < res; i++) {
+    const ci = cy - scale + (2.0 * scale * i) / (res - 1);
+    for (let j = 0; j < res; j++) {
+      const cr = cx - scale + (2.0 * scale * j) / (res - 1);
+      let zr = 0.0;
+      let zi = 0.0;
+      let iter = maxIter;
+      for (let k = 0; k < maxIter; k++) {
+        const zr2 = zr * zr;
+        const zi2 = zi * zi;
+        if (zr2 + zi2 > 4.0) {
+          iter = k;
+          break;
+        }
+        zi = 2.0 * zr * zi + ci;
+        zr = zr2 - zi2 + cr;
+      }
+      escapeIters[i * res + j] = iter;
+      if (iter === maxIter) blackTotal++;
+      escapeSum += iter;
+    }
+  }
+
+  const midH = Math.floor(res / 2);
+  const midW = Math.floor(res / 2);
+  const quadBounds = [
+    [0, midH, 0, midW],
+    [0, midH, midW, res],
+    [midH, res, 0, midW],
+    [midH, res, midW, res],
+  ];
+
+  const weights = [];
+  const ratios = [];
+  for (const [r0, r1, c0, c1] of quadBounds) {
+    let dark = 0;
+    let count = 0;
+    for (let i = r0; i < r1; i++) {
+      for (let j = c0; j < c1; j++) {
+        if (escapeIters[i * res + j] === maxIter) dark++;
+        count++;
+      }
+    }
+    const ratio = dark / count;
+    ratios.push(ratio);
+    weights.push((ratio - 0.5) * 6.0);
+  }
+
+  return {
+    w1: weights[0],
+    w2: weights[1],
+    w3: weights[2],
+    bias: weights[3],
+    ratios,
+    blackRatio: blackTotal / (res * res),
+    avgEscape: escapeSum / (res * res * maxIter),
+  };
+}
+
+/**
+ * Constructive Extended Euclidean Algorithm matching GAP-0331 / Lean 4 Nat.gcdA.
+ */
+export function constructiveExtendedGcd(a, b) {
+  if (a === 0) return [b, 0, 1];
+  const [gcd, x1, y1] = constructiveExtendedGcd(b % a, a);
+  const x = y1 - Math.floor(b / a) * x1;
+  const y = x1;
+  return [gcd, x, y];
+}
+
+export function isResonantSubidealI3(a) {
+  const m = ((a % 9) + 9) % 9;
+  return m === 0 || m === 3 || m === 6;
+}
+
+export function isUnitMod9(a) {
+  const m = ((a % 9) + 9) % 9;
+  return m === 1 || m === 2 || m === 4 || m === 5 || m === 7 || m === 8;
+}
+
+export function constructiveInverseMod(a, n = 9) {
+  const rem = ((a % n) + n) % n;
+  if (rem === 0) {
+    throw new Error(`GAP-0331 Error: Element 0 has no multiplicative inverse in Z/${n}Z.`);
+  }
+  const [gcd, x] = constructiveExtendedGcd(rem, n);
+  if (gcd !== 1) {
+    throw new Error(`GAP-0331 Error: gcd(${rem}, ${n}) = ${gcd} != 1 (resonant sub-ideal I_3).`);
+  }
+  return ((x % n) + n) % n;
+}
+
+/**
+ * Classifies tactical state into the Z/9Z resonant sub-ideal I_3 = {0, 3, 6}.
+ *   3 -> LAMINAR (balanced build-up / stable defensive block)
+ *   6 -> BIFURCATION (high press / transition / defensive line breaking)
+ *   0 -> RUPTURE (threshold break / high-xG shot, box penetration, penalty, goal)
+ */
+export function classifyZMod9Regime(dangerScore, momentumDelta, ballX, eventType = null) {
+  if (
+    eventType === "goal" ||
+    eventType === "penalty" ||
+    eventType === "red_card" ||
+    eventType === "shot" ||
+    dangerScore >= 0.72 ||
+    (Math.abs(ballX - 50.0) >= 36.0 && dangerScore >= 0.52)
+  ) {
+    return 0;
+  }
+  if (
+    eventType === "dangerous_attack" ||
+    eventType === "corner" ||
+    eventType === "free_kick" ||
+    eventType === "var_check" ||
+    dangerScore >= 0.42 ||
+    Math.abs(momentumDelta) >= 0.18
+  ) {
+    return 6;
+  }
+  return 3;
+}
+
+export function regimeLabel(regimeMod9, lang = "en") {
+  const labels = {
+    en: {
+      3: "LAMINAR (τ≡3)",
+      6: "BIFURCATION (τ≡6)",
+      0: "RUPTURE (τ≡0)",
+    },
+    tr: {
+      3: "LAMİNAR (τ≡3)",
+      6: "BİFÜRKASYON (τ≡6)",
+      0: "EŞİK KIRILIMI (τ≡0)",
+    },
+  };
+  return (labels[lang] || labels.en)[regimeMod9] || "LAMINAR (τ≡3)";
+}
+
+/**
+ * Zero-storage procedural danger & momentum evaluator using 24-byte seed (cx, cy, zoom).
+ */
+export function evaluatePitchTelemetry(ball, players = [], prevMomentum = 0.0, eventType = null) {
+  const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
+  const bx = Math.max(0, Math.min(100, Number(ball.x ?? 50)));
+  const by = Math.max(0, Math.min(100, Number(ball.y ?? 50)));
+
+  // Map pitch coordinates into stable complex quadratic boundary neighborhood
+  const cx = -0.745 + ((bx - 50.0) / 50.0) * 0.12;
+  const cy = 0.186 + ((by - 50.0) / 50.0) * 0.12;
+  const zoom = 2.4;
+
+  const { w1, w2, w3, bias } = computeProceduralWeights(cx, cy, zoom, 12, 20);
+
+  // Compute spatial pressure from nearby players if available
+  let homeNear = 0;
+  let awayNear = 0;
+  for (const p of players) {
+    const dx = (p.x - bx) * 1.05;
+    const dy = (p.y - by) * 0.68;
+    const d = Math.hypot(dx, dy);
+    if (d < 18.0) {
+      const w = 1.0 - d / 18.0;
+      if (p.team === "home") homeNear += w;
+      else awayNear += w;
+    }
+  }
+
+  const xNorm = (bx - 50.0) / 50.0; // -1 (home goal) to +1 (away goal)
+  const yCenter = 1.0 - Math.abs(by - 50.0) / 50.0;
+  const rawSignal =
+    Math.tanh(
+      0.06 * w1 +
+        0.05 * w2 +
+        0.04 * w3 +
+        0.03 * bias +
+        1.25 * Math.abs(xNorm) +
+        0.18 * yCenter +
+        0.08 * (homeNear + awayNear)
+    );
+
+  const dangerIndex = Math.max(0.0, Math.min(1.0, rawSignal));
+  const homeAttackShare = Math.max(0.0, Math.min(1.0, 0.5 + 0.42 * xNorm + 0.08 * (homeNear - awayNear)));
+  const pressureHome = Math.max(0.0, Math.min(1.0, homeAttackShare * (0.45 + 0.55 * dangerIndex)));
+  const pressureAway = Math.max(0.0, Math.min(1.0, (1.0 - homeAttackShare) * (0.45 + 0.55 * dangerIndex)));
+  const momentumDelta = pressureHome - pressureAway - prevMomentum;
+  const regimeMod9 = classifyZMod9Regime(dangerIndex, momentumDelta, bx, eventType);
+
+  const t1 = typeof performance !== "undefined" ? performance.now() : Date.now();
+  return {
+    regime_mod9: regimeMod9,
+    pressure_home: Number(pressureHome.toFixed(4)),
+    pressure_away: Number(pressureAway.toFixed(4)),
+    danger_index: Number(dangerIndex.toFixed(4)),
+    latency_ms: Number(Math.max(0.01, t1 - t0).toFixed(3)),
+  };
+}
+
+/**
+ * Paper 16 Deterministic Feed Integrity Filter:
+ * Rejects/clamps ball teleport spikes (> 45 m/s), out-of-bounds coords, and backward timestamps.
+ */
+export class FeedIntegrityFilter {
+  constructor(maxSpeedMps = MAX_BALL_SPEED_MPS) {
+    this.maxSpeedMps = maxSpeedMps;
+    this.lastT = null;
+    this.lastX = 50.0;
+    this.lastY = 50.0;
+    this.anomaliesFiltered = 0;
+    this.lastReason = null;
+  }
+
+  reset() {
+    this.lastT = null;
+    this.lastX = 50.0;
+    this.lastY = 50.0;
+    this.anomaliesFiltered = 0;
+    this.lastReason = null;
+  }
+
+  filter(tSec, rawX, rawY, isReset = false) {
+    let integrityOk = true;
+    let reason = null;
+    let x = Number(rawX);
+    let y = Number(rawY);
+
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(tSec)) {
+      this.anomaliesFiltered++;
+      this.lastReason = "non_finite_input";
+      return { x: this.lastX, y: this.lastY, tSec: this.lastT ?? 0, integrity_ok: false, reason: this.lastReason };
+    }
+
+    if (this.lastT !== null && tSec < this.lastT) {
+      this.anomaliesFiltered++;
+      this.lastReason = "non_monotonic_timestamp";
+      return { x: this.lastX, y: this.lastY, tSec: this.lastT, integrity_ok: false, reason: this.lastReason };
+    }
+
+    if (x < 0.0 || x > 100.0 || y < 0.0 || y > 100.0) {
+      x = Math.max(0.0, Math.min(100.0, x));
+      y = Math.max(0.0, Math.min(100.0, y));
+      integrityOk = false;
+      reason = "out_of_bounds_spike";
+      this.anomaliesFiltered++;
+    }
+
+    if (this.lastT !== null && !isReset) {
+      const dt = Math.max(tSec - this.lastT, 1e-3);
+      const dxM = (x - this.lastX) * (FIFA_LENGTH_M / 100.0);
+      const dyM = (y - this.lastY) * (FIFA_WIDTH_M / 100.0);
+      const speed = Math.hypot(dxM, dyM) / dt;
+      if (speed > this.maxSpeedMps) {
+        x = this.lastX;
+        y = this.lastY;
+        integrityOk = false;
+        reason = "ball_teleport_spike";
+        this.anomaliesFiltered++;
+      }
+    }
+
+    this.lastT = tSec;
+    this.lastX = x;
+    this.lastY = y;
+    this.lastReason = reason;
+    return { x, y, tSec, integrity_ok: integrityOk, reason };
+  }
+}
+
+/**
+ * Deterministic Match State Machine (MatchRV) enforcing:
+ * - Monotonic match clock
+ * - Exact VAR goal rollback
+ * - Red card lower bound (7 <= players <= 11)
+ */
+export class MatchStateMachine {
+  constructor() {
+    this.reset();
+  }
+
+  reset() {
+    this.clockSec = 0;
+    this.minute = 0;
+    this.second = 0;
+    this.period = "1H";
+    this.homeScore = 0;
+    this.awayScore = 0;
+    this.homePlayers = 11;
+    this.awayPlayers = 11;
+    this.goalHistory = [];
+    this.eventLog = [];
+  }
+
+  advanceClock(tSec) {
+    if (tSec < this.clockSec) return false;
+    this.clockSec = tSec;
+    const totalSec = Math.floor(tSec);
+    this.minute = Math.floor(totalSec / 60);
+    this.second = totalSec % 60;
+    return true;
+  }
+
+  applyEvent(evt) {
+    const tSec = Number(evt.t_sec ?? this.clockSec);
+    if (tSec < this.clockSec) return false;
+    this.advanceClock(tSec);
+
+    const type = evt.type;
+    const team = evt.team || "neutral";
+
+    if (type === "goal") {
+      if (team === "home") {
+        this.homeScore++;
+        this.goalHistory.push({ team: "home", t_sec: tSec, minute: this.minute });
+      } else if (team === "away") {
+        this.awayScore++;
+        this.goalHistory.push({ team: "away", t_sec: tSec, minute: this.minute });
+      }
+    } else if (type === "var_rollback") {
+      let idx = -1;
+      for (let i = this.goalHistory.length - 1; i >= 0; i--) {
+        if (team === "neutral" || this.goalHistory[i].team === team) {
+          idx = i;
+          break;
+        }
+      }
+      if (idx !== -1) {
+        const removed = this.goalHistory.splice(idx, 1)[0];
+        if (removed.team === "home" && this.homeScore > 0) this.homeScore--;
+        if (removed.team === "away" && this.awayScore > 0) this.awayScore--;
+      }
+    } else if (type === "red_card") {
+      if (team === "home" && this.homePlayers > 7) this.homePlayers--;
+      if (team === "away" && this.awayPlayers > 7) this.awayPlayers--;
+    } else if (type === "half_time") {
+      this.period = "HT";
+    } else if (type === "full_time") {
+      this.period = "FT";
+    } else if (type === "kickoff" && this.period === "HT") {
+      this.period = "2H";
+    }
+
+    this.eventLog.push({
+      id: evt.id || `evt_${this.eventLog.length + 1}`,
+      type,
+      team,
+      t_sec: tSec,
+      minute: evt.minute ?? this.minute,
+      label: evt.label || type.replace(/_/g, " ").toUpperCase(),
+    });
+    return true;
+  }
+
+  snapshot() {
+    return {
+      clockSec: this.clockSec,
+      minute: this.minute,
+      second: this.second,
+      period: this.period,
+      score: { home: this.homeScore, away: this.awayScore },
+      players_on_pitch: { home: this.homePlayers, away: this.awayPlayers },
+    };
+  }
+}
