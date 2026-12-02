@@ -10,6 +10,7 @@ Parity-verified against src/werr_pitch_kernel.js.
 
 from __future__ import annotations
 
+import hmac
 import math
 import time
 from dataclasses import dataclass, field
@@ -198,6 +199,17 @@ def evaluate_pitch_telemetry(
         "danger_index": round(danger_index, 4),
         "latency_ms": round(latency_ms, 3),
     }
+
+
+def verify_ingest_bearer(auth_header: Optional[str], expected_token: str) -> bool:
+    """Constant-time Bearer token verification for /ws/ingest."""
+    expected = (expected_token or "").strip()
+    if not expected or not auth_header:
+        return False
+    parts = auth_header.strip().split(" ", 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        return False
+    return hmac.compare_digest(parts[1].strip(), expected)
 
 
 @dataclass

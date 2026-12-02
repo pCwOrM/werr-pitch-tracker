@@ -82,7 +82,7 @@ class TestWerrPitchKernel(unittest.TestCase):
         self.assertIn(tel["regime_mod9"], (0, 3, 6))
 
     def test_cv_ingest_bearer_verification(self):
-        from backend.ws_server import verify_ingest_bearer
+        from backend.werr_pitch_kernel import verify_ingest_bearer
 
         self.assertTrue(verify_ingest_bearer("Bearer secret_tok_123", "secret_tok_123"))
         self.assertFalse(verify_ingest_bearer("Bearer wrong_tok", "secret_tok_123"))
