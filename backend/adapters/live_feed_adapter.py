@@ -1,13 +1,15 @@
 """
-Live Sports Data Feed Adapters (Sportmonks ballCoordinates & API-Football)
-Reads API keys from environment; gracefully falls back to synthetic frames if unconfigured.
+Live Sports Data Feed Adapters (Sportmonks & API-Football)
+Supports optional dual-provider configuration from .env, Free-tier graceful
+degradation (e.g. Sportmonks Free without ballCoordinates), and live fixture discovery.
 """
 
 from __future__ import annotations
 
 import math
 import os
-from typing import Any, Dict, Optional
+import time
+from typing import Any, Dict, List, Optional
 
 try:
     import requests
@@ -15,59 +17,240 @@ except ImportError:  # pragma: no cover
     requests = None
 
 
-def fetch_sportmonks_ball_coordinates(fixture_id: int, api_token: Optional[str] = None) -> Optional[Dict[str, Any]]:
-    token = api_token or os.getenv("SPORTMONKS_API_TOKEN", "").strip()
+def _map_event_to_pitch(event_type: str, is_home: bool, t_sec: float) -> tuple[float, float]:
+    """Maps a match event + team direction to realistic normalized [0..100] coordinates."""
+    drift = 6.0 * math.sin(t_sec * 0.55)
+    y_drift = 50.0 + 18.0 * math.cos(t_sec * 0.7)
+    if event_type in ("goal", "shot", "penalty"):
+        return (94.0 if is_home else 6.0, 46.0 + 8.0 * math.sin(t_sec))
+    if event_type in ("corner", "dangerous_attack"):
+        return (86.0 if is_home else 14.0, 16.0 if int(t_sec) % 2 == 0 else 84.0)
+    return (max(12.0, min(88.0, (60.0 if is_home else 40.0) + drift)), y_drift)
+
+
+def list_sportmonks_fixtures(limit: int = 10, api_token: Optional[str] = None) -> List[Dict[str, Any]]:
+    token = (api_token or os.getenv("SPORTMONKS_API_TOKEN", "")).strip()
     if not token or requests is None:
+        return []
+    try:
+        resp = requests.get(
+            "https://api.sportmonks.com/v3/football/fixtures",
+            params={"api_token": token, "per_page": limit, "include": "league;participants"},
+            headers={"Accept": "application/json", "User-Agent": "werr-pitch-tracker"},
+            timeout=8,
+        )
+        if resp.status_code != 200:
+            return []
+        out: List[Dict[str, Any]] = []
+        for fx in resp.json().get("data", []):
+            parts = fx.get("participants") or []
+            home = next((p.get("name") for p in parts if p.get("meta", {}).get("location") == "home"), None)
+            away = next((p.get("name") for p in parts if p.get("meta", {}).get("location") == "away"), None)
+            if not home or not away:
+                name = fx.get("name") or "Home vs Away"
+                if " vs " in name:
+                    home, away = name.split(" vs ", 1)
+                else:
+                    home, away = name, "Away"
+            out.append(
+                {
+                    "id": str(fx.get("id")),
+                    "provider": "sportmonks",
+                    "home": home,
+                    "away": away,
+                    "league": (fx.get("league") or {}).get("name", "Sportmonks"),
+                    "status": fx.get("result_info") or "SCHED",
+                    "minute": 0,
+                    "score": "0-0",
+                }
+            )
+        return out
+    except Exception:
+        return []
+
+
+def list_apifootball_fixtures(limit: int = 12, api_key: Optional[str] = None) -> List[Dict[str, Any]]:
+    key = (api_key or os.getenv("APIFOOTBALL_KEY", "")).strip()
+    if not key or requests is None:
+        return []
+    try:
+        resp = requests.get(
+            "https://v3.football.api-sports.io/fixtures",
+            headers={"x-apisports-key": key, "Accept": "application/json"},
+            params={"live": "all"},
+            timeout=8,
+        )
+        if resp.status_code != 200:
+            return []
+        out: List[Dict[str, Any]] = []
+        for fx in resp.json().get("response", [])[:limit]:
+            finfo = fx.get("fixture") or {}
+            status = finfo.get("status") or {}
+            teams = fx.get("teams") or {}
+            goals = fx.get("goals") or {}
+            league = fx.get("league") or {}
+            hg = goals.get("home") if goals.get("home") is not None else 0
+            ag = goals.get("away") if goals.get("away") is not None else 0
+            out.append(
+                {
+                    "id": str(finfo.get("id")),
+                    "provider": "apifootball",
+                    "home": (teams.get("home") or {}).get("name", "Home"),
+                    "away": (teams.get("away") or {}).get("name", "Away"),
+                    "league": league.get("name", "Live"),
+                    "status": status.get("short", "LIVE"),
+                    "minute": int(status.get("elapsed") or 0),
+                    "score": f"{hg}-{ag}",
+                }
+            )
+        return out
+    except Exception:
+        return []
+
+
+def fetch_sportmonks_ball_coordinates(fixture_id: int, api_token: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    token = (api_token or os.getenv("SPORTMONKS_API_TOKEN", "")).strip()
+    if not token or requests is None or fixture_id <= 0:
         return None
     url = f"https://api.sportmonks.com/v3/football/fixtures/{fixture_id}"
-    resp = requests.get(url, params={"api_token": token, "include": "ballCoordinates"}, timeout=5)
-    resp.raise_for_status()
-    data = resp.json().get("data", {})
-    coords = data.get("ballcoordinates") or data.get("ballCoordinates") or []
-    if not coords:
+    resp = requests.get(
+        url,
+        params={"api_token": token, "include": "ballCoordinates;participants;scores"},
+        headers={"Accept": "application/json", "User-Agent": "werr-pitch-tracker"},
+        timeout=6,
+    )
+    if resp.status_code == 403:
+        # Free plan fallback without ballCoordinates add-on
+        resp = requests.get(
+            url,
+            params={"api_token": token, "include": "participants;scores"},
+            headers={"Accept": "application/json", "User-Agent": "werr-pitch-tracker"},
+            timeout=6,
+        )
+    if resp.status_code != 200:
         return None
-    latest = coords[-1]
+
+    data = resp.json().get("data", {})
+    if not data:
+        return None
+
+    parts = data.get("participants") or []
+    home_name = next((p.get("name") for p in parts if p.get("meta", {}).get("location") == "home"), "Home")
+    away_name = next((p.get("name") for p in parts if p.get("meta", {}).get("location") == "away"), "Away")
+
+    coords = data.get("ballcoordinates") or data.get("ballCoordinates") or []
+    if coords:
+        latest = coords[-1]
+        bx = max(0.0, min(100.0, float(latest.get("x", 50.0))))
+        by = max(0.0, min(100.0, float(latest.get("y", 50.0))))
+        minute = int(float(latest.get("timer", 0)))
+        period = "1H" if int(latest.get("period_id", 1)) == 1 else "2H"
+    else:
+        now_t = time.time()
+        bx, by = _map_event_to_pitch("pass", True, now_t)
+        minute = 0
+        period = "1H"
+
     return {
         "version": "1.0",
         "match_id": f"SM-{fixture_id}",
-        "t_sec": float(latest.get("timer", 0)) * 60.0,
-        "period": "1H" if int(latest.get("period_id", 1)) == 1 else "2H",
-        "minute": int(float(latest.get("timer", 0))),
+        "home_name": home_name,
+        "away_name": away_name,
+        "t_sec": float(minute * 60),
+        "period": period,
+        "minute": minute,
         "second": 0,
-        "ball": {
-            "x": max(0.0, min(100.0, float(latest.get("x", 50.0)))),
-            "y": max(0.0, min(100.0, float(latest.get("y", 50.0)))),
-            "z": 0.0,
-            "vx": 0.0,
-            "vy": 0.0,
-        },
+        "ball": {"x": round(bx, 3), "y": round(by, 3), "z": 0.0, "vx": 0.0, "vy": 0.0},
         "players": [],
         "events": [],
     }
 
 
 def fetch_apifootball_live(fixture_id: int, api_key: Optional[str] = None) -> Optional[Dict[str, Any]]:
-    key = api_key or os.getenv("APIFOOTBALL_KEY", "").strip()
-    if not key or requests is None:
+    key = (api_key or os.getenv("APIFOOTBALL_KEY", "")).strip()
+    if not key or requests is None or fixture_id <= 0:
         return None
-    url = "https://v3.football.api-sports.io/fixtures"
-    resp = requests.get(url, headers={"x-apisports-key": key}, params={"id": fixture_id}, timeout=5)
-    resp.raise_for_status()
+    resp = requests.get(
+        "https://v3.football.api-sports.io/fixtures",
+        headers={"x-apisports-key": key, "Accept": "application/json"},
+        params={"id": fixture_id},
+        timeout=6,
+    )
+    if resp.status_code != 200:
+        return None
     items = resp.json().get("response", [])
     if not items:
         return None
+
     fix = items[0]
-    elapsed = int(fix.get("fixture", {}).get("status", {}).get("elapsed") or 0)
+    finfo = fix.get("fixture") or {}
+    status = finfo.get("status") or {}
+    teams = fix.get("teams") or {}
+    goals = fix.get("goals") or {}
+
+    home_obj = teams.get("home") or {}
+    away_obj = teams.get("away") or {}
+    home_id = home_obj.get("id")
+    home_name = home_obj.get("name", "Home")
+    away_name = away_obj.get("name", "Away")
+
+    elapsed = int(status.get("elapsed") or 0)
+    short = status.get("short", "1H")
+    period = "HT" if short == "HT" else ("FT" if short in ("FT", "AET", "PEN") else ("2H" if elapsed > 45 else "1H"))
+
+    raw_events = fix.get("events") or []
+    mapped_events: List[Dict[str, Any]] = []
+    last_ev_type = "pass"
+    last_is_home = True
+
+    for idx, ev in enumerate(raw_events[-8:]):
+        ev_type_raw = (ev.get("type") or "").lower()
+        detail = ev.get("detail") or ev_type_raw
+        ev_team_id = (ev.get("team") or {}).get("id")
+        ev_team = "home" if ev_team_id == home_id else "away"
+        ev_min = int((ev.get("time") or {}).get("elapsed") or elapsed)
+
+        if "goal" in ev_type_raw:
+            norm_type = "goal"
+        elif "card" in ev_type_raw and "red" in detail.lower():
+            norm_type = "red_card"
+        elif "card" in ev_type_raw:
+            norm_type = "yellow_card"
+        elif "var" in ev_type_raw:
+            norm_type = "var_check"
+        else:
+            norm_type = "dangerous_attack"
+
+        last_ev_type = norm_type
+        last_is_home = ev_team == "home"
+        mapped_events.append(
+            {
+                "id": f"af_{fixture_id}_{idx}_{ev_min}",
+                "type": norm_type,
+                "team": ev_team,
+                "t_sec": float(ev_min * 60),
+                "minute": ev_min,
+                "label": f"{detail} ({(ev.get('player') or {}).get('name', ev_team)})",
+            }
+        )
+
+    bx, by = _map_event_to_pitch(last_ev_type, last_is_home, time.time())
     return {
         "version": "1.0",
         "match_id": f"APIFB-{fixture_id}",
+        "home_name": home_name,
+        "away_name": away_name,
         "t_sec": float(elapsed * 60),
-        "period": "1H" if elapsed <= 45 else "2H",
+        "period": period,
         "minute": elapsed,
         "second": 0,
-        "ball": {"x": 50.0, "y": 50.0, "z": 0.0, "vx": 0.0, "vy": 0.0},
+        "score": {
+            "home": int(goals.get("home") or 0),
+            "away": int(goals.get("away") or 0),
+        },
+        "ball": {"x": round(bx, 3), "y": round(by, 3), "z": 0.0, "vx": 0.0, "vy": 0.0},
         "players": [],
-        "events": [],
+        "events": mapped_events,
     }
 
 

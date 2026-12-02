@@ -72,10 +72,15 @@
           <select id="wsModeSelect" style="display:none;">
             <option value="replay">WS: Open-Data Replay</option>
             <option value="synthetic">WS: Synthetic Stream</option>
-            <option value="live:sportmonks">WS: Live Sportmonks</option>
+            <option value="live:auto">WS: Live Auto (Dual API)</option>
             <option value="live:apifootball">WS: Live API-Football</option>
+            <option value="live:sportmonks">WS: Live Sportmonks</option>
+          </select>
+          <select id="wsFixtureSelect" style="display:none; max-width:210px;">
+            <option value="">-- Select Live Fixture --</option>
           </select>
           <input type="text" id="wsFixtureInput" placeholder="Fixture ID" style="display:none; width:88px;" />
+          <button class="btn" id="btnLoadFixtures" style="display:none;">Load Live Matches</button>
           <button class="btn" id="btnWsConnect" style="display:none;">Connect</button>
           <label class="btn" style="display:inline-flex; align-items:center; gap:6px;">
             <span id="uploadLabel">Load JSON</span>

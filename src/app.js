@@ -100,10 +100,13 @@ function processFrame(rawFrame, isReset = false) {
   prevMomentum = werr.pressure_home - werr.pressure_away;
 
   const snap = matchRV.snapshot();
-  ui.scoreDigits.textContent = `${snap.score.home} - ${snap.score.away}`;
-  const mm = String(snap.minute).padStart(2, "0");
-  const ss = String(snap.second).padStart(2, "0");
-  ui.matchClock.textContent = `${snap.period} · ${mm}:${ss}`;
+  const displayScore = rawFrame.score || snap.score;
+  if (rawFrame.home_name) document.getElementById("homeName").textContent = rawFrame.home_name;
+  if (rawFrame.away_name) document.getElementById("awayName").textContent = rawFrame.away_name;
+  ui.scoreDigits.textContent = `${displayScore.home} - ${displayScore.away}`;
+  const mm = String(rawFrame.minute ?? snap.minute).padStart(2, "0");
+  const ss = String(rawFrame.second ?? snap.second).padStart(2, "0");
+  ui.matchClock.textContent = `${rawFrame.period || snap.period} · ${mm}:${ss}`;
   ui.homePlayersMeta.textContent =
     lang === "tr" ? `${snap.players_on_pitch.home} Oyuncu` : `${snap.players_on_pitch.home} Players`;
   ui.awayPlayersMeta.textContent =
@@ -263,12 +266,16 @@ document.getElementById("sourceSelect").onchange = (e) => {
   sourceMode = e.target.value;
   const wsInput = document.getElementById("wsUrlInput");
   const wsMode = document.getElementById("wsModeSelect");
+  const wsFixSel = document.getElementById("wsFixtureSelect");
   const wsFixture = document.getElementById("wsFixtureInput");
+  const wsLoadBtn = document.getElementById("btnLoadFixtures");
   const wsBtn = document.getElementById("btnWsConnect");
   const showWs = sourceMode === "ws";
   wsInput.style.display = showWs ? "inline-block" : "none";
   wsMode.style.display = showWs ? "inline-block" : "none";
+  wsFixSel.style.display = showWs ? "inline-block" : "none";
   wsFixture.style.display = showWs ? "inline-block" : "none";
+  wsLoadBtn.style.display = showWs ? "inline-block" : "none";
   wsBtn.style.display = showWs ? "inline-block" : "none";
 
   if (ws && sourceMode !== "ws") {
@@ -282,6 +289,35 @@ document.getElementById("sourceSelect").onchange = (e) => {
     ui.connPill.className = "status-pill";
   } else if (sourceMode === "replay") {
     loadSampleReplay();
+  }
+};
+
+document.getElementById("wsFixtureSelect").onchange = (e) => {
+  const val = e.target.value;
+  if (!val) return;
+  const [prov, fid] = val.split(":");
+  document.getElementById("wsFixtureInput").value = fid;
+  document.getElementById("wsModeSelect").value = `live:${prov}`;
+};
+
+document.getElementById("btnLoadFixtures").onclick = async () => {
+  const baseUrl = document.getElementById("wsUrlInput").value.trim();
+  const httpBase = baseUrl.replace(/^wss:/, "https:").replace(/^ws:/, "http:").replace(/\/ws.*$/, "");
+  const sel = document.getElementById("wsFixtureSelect");
+  sel.innerHTML = `<option value="">Loading...</option>`;
+  try {
+    const r = await fetch(`${httpBase}/fixtures?provider=all`);
+    const data = await r.json();
+    const list = data.fixtures || [];
+    if (list.length === 0) {
+      sel.innerHTML = `<option value="">No live fixtures</option>`;
+      return;
+    }
+    sel.innerHTML = `<option value="">-- Select Match (${list.length}) --</option>` + list.map(
+      (f) => `<option value="${f.provider}:${f.id}">[${f.provider === "apifootball" ? "AF" : "SM"}] ${f.home} ${f.score} ${f.away} (${f.minute}')</option>`
+    ).join("");
+  } catch (_) {
+    sel.innerHTML = `<option value="">Fetch failed</option>`;
   }
 };
 
