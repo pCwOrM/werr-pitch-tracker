@@ -5,9 +5,9 @@ import {
   evaluatePitchTelemetry,
   regimeLabel,
   synthesizeTacticalPlayers,
-} from "./werr_pitch_kernel.js";
-import { PitchRenderer } from "./pitch_renderer.js";
-import { MatchSimulator } from "./match_simulator.js";
+} from "./werr_pitch_kernel.js?v=20261203c";
+import { PitchRenderer } from "./pitch_renderer.js?v=20261203c";
+import { MatchSimulator } from "./match_simulator.js?v=20261203c";
 
 const canvas = document.getElementById("pitchCanvas");
 const renderer = new PitchRenderer(canvas);
