@@ -222,6 +222,7 @@ class FeedIntegrityFilter:
     last_y: float = 50.0
     anomalies_filtered: int = 0
     last_reason: Optional[str] = None
+    _consecutive_spikes: int = 0
 
     def reset(self) -> None:
         self.last_t = None
@@ -229,6 +230,7 @@ class FeedIntegrityFilter:
         self.last_y = 50.0
         self.anomalies_filtered = 0
         self.last_reason = None
+        self._consecutive_spikes = 0
 
     def filter(
         self, t_sec: float, raw_x: float, raw_y: float, is_reset: bool = False
@@ -273,11 +275,23 @@ class FeedIntegrityFilter:
             dy_m = (y - self.last_y) * (FIFA_WIDTH_M / 100.0)
             speed = math.hypot(dx_m, dy_m) / dt
             if speed > self.max_speed_mps:
-                x = self.last_x
-                y = self.last_y
-                integrity_ok = False
-                reason = "ball_teleport_spike"
-                self.anomalies_filtered += 1
+                self._consecutive_spikes += 1
+                if self._consecutive_spikes < 3:
+                    self.anomalies_filtered += 1
+                    self.last_reason = "ball_teleport_spike"
+                    return {
+                        "x": self.last_x,
+                        "y": self.last_y,
+                        "t_sec": t_sec,
+                        "integrity_ok": False,
+                        "reason": self.last_reason,
+                    }
+                # Auto-resync after 3 consecutive frames at new position (camera cut / loop wrap)
+                self._consecutive_spikes = 0
+            else:
+                self._consecutive_spikes = 0
+        else:
+            self._consecutive_spikes = 0
 
         self.last_t = t_sec
         self.last_x = x

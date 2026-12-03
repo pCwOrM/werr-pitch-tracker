@@ -276,6 +276,7 @@ export class FeedIntegrityFilter {
     this.lastY = 50.0;
     this.anomaliesFiltered = 0;
     this.lastReason = null;
+    this._consecutiveSpikes = 0;
   }
 
   reset() {
@@ -284,6 +285,7 @@ export class FeedIntegrityFilter {
     this.lastY = 50.0;
     this.anomaliesFiltered = 0;
     this.lastReason = null;
+    this._consecutiveSpikes = 0;
   }
 
   filter(tSec, rawX, rawY, isReset = false) {
@@ -318,12 +320,19 @@ export class FeedIntegrityFilter {
       const dyM = (y - this.lastY) * (FIFA_WIDTH_M / 100.0);
       const speed = Math.hypot(dxM, dyM) / dt;
       if (speed > this.maxSpeedMps) {
-        x = this.lastX;
-        y = this.lastY;
-        integrityOk = false;
-        reason = "ball_teleport_spike";
-        this.anomaliesFiltered++;
+        this._consecutiveSpikes++;
+        if (this._consecutiveSpikes < 3) {
+          this.anomaliesFiltered++;
+          this.lastReason = "ball_teleport_spike";
+          return { x: this.lastX, y: this.lastY, tSec, integrity_ok: false, reason: this.lastReason };
+        }
+        // Auto-resync after 3 consecutive frames at new position (camera cut / loop wrap)
+        this._consecutiveSpikes = 0;
+      } else {
+        this._consecutiveSpikes = 0;
       }
+    } else {
+      this._consecutiveSpikes = 0;
     }
 
     this.lastT = tSec;

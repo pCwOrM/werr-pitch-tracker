@@ -580,6 +580,7 @@ async def run_video_pipeline(
                 "home_name": state["home_name"],
                 "away_name": state["away_name"],
                 "t_sec": round(t_sec, 3),
+                "is_reset": (frame_idx == 0),
                 "period": "1H",
                 "minute": int(t_sec // 60),
                 "second": int(t_sec) % 60,

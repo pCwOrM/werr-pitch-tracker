@@ -424,7 +424,7 @@ async def handle_cv_ingest(websocket: Any) -> None:
             by = float(data["ball"].get("y", 50.0))
             players = data.get("players") if isinstance(data.get("players"), list) else []
 
-            clean = integrity.filter(t_sec, bx, by, is_reset=(_CV_LIVE_STATE["frames_received"] == 0))
+            clean = integrity.filter(t_sec, bx, by, is_reset=(_CV_LIVE_STATE["frames_received"] == 0 or bool(data.get("is_reset"))))
             match_rv.advance_clock(clean["t_sec"])
             werr = evaluate_pitch_telemetry(
                 {"x": clean["x"], "y": clean["y"]},
@@ -453,6 +453,7 @@ async def handle_cv_ingest(websocket: Any) -> None:
                 "away_name": str(data.get("away_name", "CV AWAY")),
                 "source_mode": "cv:vision",
                 "t_sec": clean["t_sec"],
+                "is_reset": bool(data.get("is_reset")),
                 "period": str(data.get("period", "1H")),
                 "minute": int(data.get("minute", snap["minute"])),
                 "second": int(data.get("second", snap["second"])),

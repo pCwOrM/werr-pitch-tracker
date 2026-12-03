@@ -5,9 +5,9 @@ import {
   evaluatePitchTelemetry,
   regimeLabel,
   synthesizeTacticalPlayers,
-} from "./werr_pitch_kernel.js?v=20261203f";
-import { PitchRenderer } from "./pitch_renderer.js?v=20261203f";
-import { MatchSimulator } from "./match_simulator.js?v=20261203f";
+} from "./werr_pitch_kernel.js?v=20261203g";
+import { PitchRenderer } from "./pitch_renderer.js?v=20261203g";
+import { MatchSimulator } from "./match_simulator.js?v=20261203g";
 
 const canvas = document.getElementById("pitchCanvas");
 const renderer = new PitchRenderer(canvas);
@@ -232,7 +232,7 @@ function connectWebSocket(url) {
       const frame = JSON.parse(msg.data);
       wsFrameCount++;
       ui.frameCounter.textContent = `LIVE · ${wsFrameCount}f`;
-      processFrame(frame, wsFrameCount === 1);
+      processFrame(frame, wsFrameCount === 1 || Boolean(frame.is_reset));
     } catch (_) {}
   };
   ws.onerror = () => {
