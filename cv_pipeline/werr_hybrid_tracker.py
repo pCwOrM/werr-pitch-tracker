@@ -172,26 +172,29 @@ def _map_pt(px: float, py: float, H: Any) -> Tuple[float, float]:
     )
 
 
-def _detect_objects_opencv(frame_640: Any, H: Any) -> Tuple[Tuple[float, float], List[Dict[str, Any]]]:
+def _detect_objects_opencv(
+    frame_640: Any, H: Any, prev_ball: Optional[Tuple[float, float]] = None
+) -> Tuple[Tuple[float, float], List[Dict[str, Any]]]:
     import cv2
     import numpy as np
 
     hsv = cv2.cvtColor(frame_640, cv2.COLOR_BGR2HSV)
 
-    ball_mask = cv2.inRange(hsv, np.array([0, 0, 220]), np.array([180, 40, 255]))
-    cnts_b, _ = cv2.findContours(ball_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    ball_mask = cv2.inRange(hsv, np.array([0, 0, 200], dtype=np.uint8), np.array([180, 55, 255], dtype=np.uint8))
+    cnts_b, _ = cv2.findContours(ball_mask, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
     ball_px: Optional[Tuple[float, float]] = None
     best_score = 0.0
     for c in cnts_b:
         area = cv2.contourArea(c)
-        if 12.0 <= area <= 180.0:
+        if 12.0 <= area <= 220.0:
             x, y, bw, bh = cv2.boundingRect(c)
             ratio = min(bw, bh) / max(1.0, max(bw, bh))
-            if ratio > 0.6 and area > best_score:
+            fill = area / max(1.0, float(bw * bh))
+            if ratio > 0.65 and fill >= 0.45 and area > best_score:
                 best_score = area
                 ball_px = (x + bw * 0.5, y + bh * 0.5)
 
-    ball_xy = _map_pt(*ball_px, H) if ball_px else (50.0, 50.0)
+    ball_xy = _map_pt(*ball_px, H) if ball_px else (prev_ball if prev_ball is not None else (50.0, 50.0))
 
     players: List[Dict[str, Any]] = []
     blue_mask = cv2.inRange(hsv, np.array([95, 100, 80]), np.array([130, 255, 255]))
@@ -545,7 +548,7 @@ async def run_video_pipeline(
                         _detect_objects_openvino_yolo, frame, H, yolo_model
                     )
                 else:
-                    new_ball, new_players = _detect_objects_opencv(frame, H)
+                    new_ball, new_players = _detect_objects_opencv(frame, H, prev_ball=last_ball)
                 vel = (new_ball[0] - last_ball[0], new_ball[1] - last_ball[1])
                 last_ball = new_ball
                 if new_players:
