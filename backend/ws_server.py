@@ -99,6 +99,10 @@ _SAFE_VIDEO_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+\.(mp4|mkv|mov|avi)$", re.IGN
 _ALLOWED_STREAM_SCHEMES = ("rtsp", "rtsps", "https", "http")
 
 
+def _SAFE_VIDEO_RE_CHECK(name: str) -> bool:
+    return bool(name) and ".." not in name and bool(_SAFE_VIDEO_NAME_RE.match(name))
+
+
 def load_dotenv_file(env_path: Path) -> None:
     if not env_path.exists():
         return
@@ -168,14 +172,14 @@ def validate_cv_config(cfg: Any) -> Tuple[bool, Any]:
         return False, "detector must be 'opencv_fast' or 'openvino_yolo'"
 
     source_type = str(cfg.get("source_type", "sample")).strip().lower()
-    if source_type not in ("sample", "local_file", "rtsp"):
-        return False, "source_type must be 'sample', 'local_file', or 'rtsp'"
+    if source_type not in ("sample", "local_file", "user_video", "rtsp"):
+        return False, "source_type must be 'sample', 'local_file', 'user_video', or 'rtsp'"
 
     video_name = str(cfg.get("video_name", "sample_broadcast.mp4")).strip()
     if source_type == "sample":
         video_name = "sample_broadcast.mp4"
-    elif source_type == "local_file":
-        if not _SAFE_VIDEO_NAME_RE.match(video_name) or ".." in video_name:
+    elif source_type in ("local_file", "user_video"):
+        if not _SAFE_VIDEO_RE_CHECK(video_name):
             return False, "Invalid video_name (must match ^[A-Za-z0-9._-]+\\.(mp4|mkv|mov|avi)$)"
 
     stream_url = str(cfg.get("stream_url", "")).strip()

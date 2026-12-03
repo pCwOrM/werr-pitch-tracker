@@ -5,9 +5,18 @@ import {
   evaluatePitchTelemetry,
   regimeLabel,
   synthesizeTacticalPlayers,
-} from "./werr_pitch_kernel.js?v=20261203j";
-import { PitchRenderer } from "./pitch_renderer.js?v=20261203j";
-import { MatchSimulator } from "./match_simulator.js?v=20261203j";
+} from "./werr_pitch_kernel.js?v=20261203k";
+import { PitchRenderer } from "./pitch_renderer.js?v=20261203k";
+import { MatchSimulator } from "./match_simulator.js?v=20261203k";
+import {
+  API_ORIGIN,
+  WS_ORIGIN,
+  getProUser,
+  initProAuth,
+  isProActive,
+  onAuthChange,
+  openAuthModal,
+} from "./auth_client.js?v=20261203k";
 
 const canvas = document.getElementById("pitchCanvas");
 const renderer = new PitchRenderer(canvas);
@@ -192,15 +201,13 @@ async function loadSampleReplay() {
 }
 
 function buildWsUrl() {
-  const baseUrl = document.getElementById("wsUrlInput").value.trim();
   const modeVal = document.getElementById("wsModeSelect").value;
   const fixtureId = document.getElementById("wsFixtureInput").value.trim();
-  const sep = baseUrl.includes("?") ? "&" : "?";
   if (modeVal.startsWith("live:")) {
     const provider = modeVal.split(":")[1];
-    return `${baseUrl}${sep}mode=live&provider=${encodeURIComponent(provider)}&fixture=${encodeURIComponent(fixtureId || "0")}`;
+    return `${WS_ORIGIN}?mode=live&provider=${encodeURIComponent(provider)}&fixture=${encodeURIComponent(fixtureId || "0")}`;
   }
-  return `${baseUrl}${sep}mode=${encodeURIComponent(modeVal)}`;
+  return `${WS_ORIGIN}?mode=${encodeURIComponent(modeVal)}`;
 }
 
 function connectWebSocket(url) {
@@ -286,14 +293,8 @@ function renderFixtureBoard(list, activeKey = "") {
 
       sourceMode = "ws";
       document.getElementById("sourceSelect").value = "ws";
-      document.getElementById("wsUrlInput").style.display = "inline-block";
-      document.getElementById("wsModeSelect").style.display = "inline-block";
-      document.getElementById("wsFixtureSelect").style.display = "inline-block";
-      document.getElementById("wsFixtureInput").style.display = "inline-block";
-      document.getElementById("btnLoadFixtures").style.display = "inline-block";
-      document.getElementById("btnWsConnect").style.display = "inline-block";
-
       document.getElementById("wsModeSelect").value = `live:${prov}`;
+      syncWsToolbarVisibility();
       document.getElementById("wsFixtureInput").value = fid;
       const fixSel = document.getElementById("wsFixtureSelect");
       if ([...fixSel.options].some((o) => o.value === val)) fixSel.value = val;
@@ -303,14 +304,12 @@ function renderFixtureBoard(list, activeKey = "") {
 }
 
 async function fetchLiveFixtures() {
-  const baseUrl = document.getElementById("wsUrlInput").value.trim();
-  const httpBase = baseUrl.replace(/^wss:/, "https:").replace(/^ws:/, "http:").replace(/\/ws.*$/, "");
   const sel = document.getElementById("wsFixtureSelect");
   sel.innerHTML = `<option value="">${lang === "tr" ? "Yükleniyor..." : "Loading..."}</option>`;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 12000);
   try {
-    const r = await fetch(`${httpBase}/fixtures?provider=all`, { signal: ctrl.signal });
+    const r = await fetch(`${API_ORIGIN}/fixtures?provider=all`, { signal: ctrl.signal });
     clearTimeout(timer);
     const data = await r.json();
     const list = data.fixtures || [];
@@ -430,7 +429,6 @@ function syncWsToolbarVisibility() {
   const showWs = sourceMode === "ws";
   const wsModeVal = document.getElementById("wsModeSelect").value;
   const showLive = showWs && wsModeVal.startsWith("live:");
-  document.getElementById("wsUrlInput").style.display = showWs ? "inline-block" : "none";
   document.getElementById("wsModeSelect").style.display = showWs ? "inline-block" : "none";
   document.getElementById("wsFixtureSelect").style.display = showLive ? "inline-block" : "none";
   document.getElementById("wsFixtureInput").style.display = showLive ? "inline-block" : "none";
@@ -580,7 +578,23 @@ document.getElementById("btnLang").onclick = () => {
 
 function syncBridgeButton() {
   const btn = document.getElementById("btnBridge");
+  const authBtn = document.getElementById("btnAuth");
+  const pro = isProActive();
+  if (authBtn) {
+    const u = getProUser();
+    authBtn.textContent = pro
+      ? `PRO: ${u?.name?.split(" ")[0] || "Active"}`
+      : lang === "tr"
+      ? "Pro Giriş / Başvur"
+      : "Pro Login / Apply";
+    authBtn.classList.toggle("active", pro);
+  }
   if (!btn) return;
+  if (!pro) {
+    btn.classList.remove("active");
+    btn.textContent = lang === "tr" ? "OED Köprü: PRO" : "OED Bridge: PRO";
+    return;
+  }
   const on = streamBridge.isEnabled();
   btn.classList.toggle("active", on);
   btn.textContent =
@@ -590,13 +604,29 @@ function syncBridgeButton() {
 }
 
 const initBridgeParam = new URLSearchParams(window.location.search).get("bridge");
-streamBridge.setEnabled(initBridgeParam !== "off");
+streamBridge.setEnabled(false);
 syncBridgeButton();
+
+onAuthChange((user) => {
+  if (user) {
+    streamBridge.setEnabled(initBridgeParam !== "off");
+  } else {
+    streamBridge.setEnabled(false);
+  }
+  syncBridgeButton();
+});
+
+document.getElementById("btnAuth").onclick = () => openAuthModal("login", () => lang);
 document.getElementById("btnBridge").onclick = () => {
+  if (!isProActive()) {
+    openAuthModal("login", () => lang);
+    return;
+  }
   streamBridge.setEnabled(!streamBridge.isEnabled());
   syncBridgeButton();
 };
 
+initProAuth();
 document.getElementById("btnRefreshBoard").onclick = fetchLiveFixtures;
 fetchLiveFixtures();
 requestAnimationFrame(tick);

@@ -354,12 +354,67 @@ def _compute_homography(src_corners: List[List[float]]) -> Any:
     )
 
 
-def _resolve_video_source(cfg: Dict[str, Any], default_video: Path, videos_dir: Path) -> Tuple[str, str]:
+_SAFE_USER_ID_RE = re.compile(r"^[A-Za-z0-9_-]{3,48}$")
+
+
+def _safe_user_video_path(user_videos_root: Path, user_id: str, filename: str) -> Optional[Path]:
+    uid = str(user_id or "").strip()
+    fname = Path(str(filename or "")).name
+    if not _SAFE_USER_ID_RE.match(uid) or not _SAFE_VIDEO_RE.match(fname) or ".." in fname:
+        return None
+    root_res = user_videos_root.resolve()
+    target = (root_res / uid / fname).resolve()
+    if not str(target).startswith(str(root_res)):
+        return None
+    return target
+
+
+def _pull_and_validate_video(pull_url: str, dest_path: Path, token: str) -> Tuple[bool, str]:
+    import urllib.request
+    import cv2
+
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = dest_path.with_suffix(dest_path.suffix + ".part")
+    try:
+        req = urllib.request.Request(
+            pull_url,
+            headers={"Authorization": f"Bearer {token}", "User-Agent": "WERR-CV-Worker/1.0"},
+        )
+        with urllib.request.urlopen(req, timeout=25) as resp, open(tmp_path, "wb") as out:
+            while True:
+                chunk = resp.read(1024 * 1024)
+                if not chunk:
+                    break
+                out.write(chunk)
+        cap = cv2.VideoCapture(str(tmp_path))
+        ok = cap.isOpened()
+        ret, _ = cap.read() if ok else (False, None)
+        cap.release()
+        if not ok or not ret:
+            tmp_path.unlink(missing_ok=True)
+            return False, "Uploaded file is not a readable video"
+        tmp_path.replace(dest_path)
+        return True, "ok"
+    except Exception as exc:
+        tmp_path.unlink(missing_ok=True)
+        return False, f"Pull failed: {exc}"
+
+
+def _resolve_video_source(
+    cfg: Dict[str, Any], default_video: Path, videos_dir: Path, user_videos_root: Path
+) -> Tuple[str, str]:
     src_type = str(cfg.get("source_type", "sample"))
     if src_type == "rtsp":
         url = str(cfg.get("stream_url", "")).strip()
         if url:
             return url, ""
+    if src_type == "user_video":
+        uid = str(cfg.get("owner_user_id", "")).strip()
+        vname = str(cfg.get("video_name", "")).strip()
+        target = _safe_user_video_path(user_videos_root, uid, vname)
+        if target is not None and target.is_file():
+            return str(target), ""
+        return str(default_video), f"User video not found: {vname}"
     if src_type == "local_file":
         vname = Path(str(cfg.get("video_name", ""))).name
         if _SAFE_VIDEO_RE.match(vname):
@@ -377,6 +432,7 @@ async def run_video_pipeline(
     loop: bool = False,
     model_path: Optional[str] = None,
     videos_dir: Optional[str] = None,
+    user_videos_root: Optional[str] = None,
     config_path: Optional[str] = None,
 ) -> None:
     import cv2
@@ -388,12 +444,15 @@ async def run_video_pipeline(
 
     default_video = Path(video_path).resolve()
     vdir = Path(videos_dir).resolve() if videos_dir else default_video.parent
+    uvroot = Path(user_videos_root).resolve() if user_videos_root else (vdir.parent / "users").resolve()
+    uvroot.mkdir(parents=True, exist_ok=True)
     cfg_file = Path(config_path).resolve() if config_path else (ROOT / "cv_runtime_config.json")
 
     state: Dict[str, Any] = {
         "detector": "opencv_fast",
         "source_type": "sample",
         "video_name": default_video.name,
+        "owner_user_id": "",
         "stream_url": "",
         "loop": bool(loop),
         "keyframe_interval": 5,
@@ -475,7 +534,7 @@ async def run_video_pipeline(
                     else:
                         state["detector"] = det
                         state["last_error"] = ""
-                    for key in ("source_type", "video_name", "stream_url", "loop", "keyframe_interval", "src_corners", "home_name", "away_name"):
+                    for key in ("source_type", "video_name", "owner_user_id", "stream_url", "loop", "keyframe_interval", "src_corners", "home_name", "away_name"):
                         if key in nc:
                             state[key] = nc[key]
                     scheduler.base_interval = max(1, min(15, int(state["keyframe_interval"])))
@@ -486,6 +545,21 @@ async def run_video_pipeline(
                 elif cmd == "restart_stream":
                     reload_event.set()
                     await conn.send(json.dumps(build_status_msg(), separators=(",", ":")))
+                elif cmd == "fetch_user_video":
+                    op_id = str(msg.get("op_id", ""))
+                    target = _safe_user_video_path(uvroot, str(msg.get("user_id", "")), str(msg.get("filename", "")))
+                    pull_url = str(msg.get("pull_url", ""))
+                    if target is None or not pull_url.startswith("https://"):
+                        await conn.send(json.dumps({"type": "video_op_result", "op_id": op_id, "ok": False, "error": "Invalid user video target"}))
+                    else:
+                        ok_pull, pull_err = await asyncio.to_thread(_pull_and_validate_video, pull_url, target, token)
+                        await conn.send(json.dumps({"type": "video_op_result", "op_id": op_id, "ok": ok_pull, "error": pull_err}))
+                elif cmd == "delete_user_video":
+                    op_id = str(msg.get("op_id", ""))
+                    target = _safe_user_video_path(uvroot, str(msg.get("user_id", "")), str(msg.get("filename", "")))
+                    if target is not None and target.is_file():
+                        target.unlink(missing_ok=True)
+                    await conn.send(json.dumps({"type": "video_op_result", "op_id": op_id, "ok": True}))
         except Exception:
             return
 
@@ -514,7 +588,7 @@ async def run_video_pipeline(
 
     while True:
         reload_event.clear()
-        resolved_src, err_msg = _resolve_video_source(state, default_video, vdir)
+        resolved_src, err_msg = _resolve_video_source(state, default_video, vdir, uvroot)
         if err_msg:
             state["last_error"] = err_msg
 
@@ -644,6 +718,7 @@ def main() -> None:
     parser.add_argument("--tempo", type=float, default=1.0, help="Tempo multiplier for generated test video")
     parser.add_argument("--video", type=str, help="Input video file path")
     parser.add_argument("--videos-dir", type=str, default=None, help="Safe directory of registered local videos")
+    parser.add_argument("--user-videos-root", type=str, default=None, help="HDD root directory for per-user uploaded videos")
     parser.add_argument("--config", type=str, default=None, help="Path to persisted runtime JSON config")
     parser.add_argument("--model", type=str, default=None, help="Optional OpenVINO/ONNX YOLO model path")
     parser.add_argument("--push-ws", type=str, default=None, help="Authenticated WSS ingest URL")
@@ -669,6 +744,7 @@ def main() -> None:
                 loop=args.loop,
                 model_path=args.model,
                 videos_dir=args.videos_dir,
+                user_videos_root=args.user_videos_root,
                 config_path=args.config,
             )
         )

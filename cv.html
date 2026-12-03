@@ -4,8 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>WERR CV Vision Studio — Phase 3 Live Computer Vision Control</title>
-  <meta name="description" content="Authenticated Phase 3 CV Vision Studio for live video source switching, OpenVINO YOLOv8n vs OpenCV Fast selection, WERR keyframe scheduling, and 4-corner homography calibration." />
-  <link rel="stylesheet" href="styles/main.css?v=20261203j" />
+  <meta name="description" content="Phase 3 CV Vision Studio for live video source switching, personal 5-video HDD library, OpenVINO YOLOv8n vs OpenCV Fast selection, WERR keyframe scheduling, and 4-corner homography calibration." />
+  <link rel="stylesheet" href="styles/main.css?v=20261203k" />
 </head>
 <body>
   <header class="topbar">
@@ -21,7 +21,8 @@
       <button class="btn active" id="btnCam2d">2D Tactical</button>
       <button class="btn" id="btnCam25d">2.5D Isometric</button>
       <button class="btn active" id="btnRadar">Z/9Z Radar</button>
-      <button class="btn active" id="btnBridge">OED Bridge: ON</button>
+      <button class="btn" id="btnBridge">OED Bridge: PRO</button>
+      <button class="btn" id="btnAuth" style="border-color:rgba(16,185,129,0.5);color:#6ee7b7;">Pro Login / Apply</button>
       <button class="btn" id="btnLang">TR / EN</button>
       <a class="btn" href="widget/demo-embed.html" style="text-decoration:none;">B2B Widget</a>
       <a class="btn" href="docs/WERR_PITCH_TRACKER_MASTER_DOSSIER_TR.html" style="text-decoration:none;">Dossier</a>
@@ -87,24 +88,28 @@
         <div id="activeSourceMeta" style="font-size:0.74rem;color:var(--text-muted);margin-top:-4px;margin-bottom:8px;font-family:var(--font-mono);">Active: --</div>
 
         <div class="studio-section">
-          <div class="studio-label" id="lblAuthTitle">Admin Authentication</div>
-          <div class="studio-row">
-            <input type="password" id="adminTokenInput" class="studio-input" placeholder="Paste CV_INGEST_TOKEN (stored in sessionStorage only)" style="flex:1 1 180px;" />
-            <button class="btn active" id="btnUnlock">Unlock Control</button>
-            <button class="btn" id="btnLock" style="display:none;">Lock</button>
+          <div class="studio-label" id="lblAuthTitle">Pro Membership Access</div>
+          <div class="studio-row" style="justify-content:space-between;">
+            <span id="cvAuthSummary" style="font-size:0.78rem;color:var(--text-muted);">Guest Mode (Sample Broadcast Only)</span>
+            <button class="btn active" id="btnOpenProModal" style="padding:4px 10px;font-size:0.75rem;min-height:30px;">Pro Login / Apply</button>
           </div>
         </div>
 
         <div class="studio-section">
           <div class="studio-label" id="lblSourceSection">Part A — Video Source &amp; Stream</div>
           <select id="cfgSourceType" class="studio-select">
-            <option value="sample">Built-in Sample Broadcast (sample_broadcast.mp4)</option>
-            <option value="local_file">Server Video Library (/videos/*.mp4)</option>
-            <option value="rtsp">Live RTSP / HLS / MP4 URL</option>
+            <option value="sample">Sample Broadcast (Free Preview)</option>
+            <option value="local_file">Shared Demo Library (Pro)</option>
+            <option value="user_video">My Personal Video Library (Pro · HDD)</option>
+            <option value="rtsp">Live RTSP / HLS / MP4 URL (Pro)</option>
           </select>
 
           <select id="cfgVideoName" class="studio-select" style="display:none;">
             <option value="sample_broadcast.mp4">sample_broadcast.mp4</option>
+          </select>
+
+          <select id="cfgUserVideoName" class="studio-select" style="display:none;">
+            <option value="">-- Upload a video below --</option>
           </select>
 
           <input type="text" id="cfgStreamUrl" class="studio-input" placeholder="rtsp://... or https://.../stream.m3u8" style="display:none;" />
@@ -122,11 +127,25 @@
           </div>
         </div>
 
+        <div class="studio-section" id="userLibrarySection">
+          <div class="studio-row" style="justify-content:space-between;">
+            <span class="studio-label" id="lblMyLib">My Video Library (HDD)</span>
+            <span id="lblQuota" style="font-size:0.72rem;font-family:var(--font-mono);color:var(--accent-cyan);">0 / 5 · max 50 MB</span>
+          </div>
+          <div class="studio-row">
+            <input type="file" id="videoFileInput" accept=".mp4,.mkv,.mov,.avi" class="studio-input" style="flex:1 1 160px;padding:5px;" />
+            <button class="btn active" id="btnUploadVideo" style="min-height:36px;">Upload</button>
+          </div>
+          <div class="video-lib-list" id="userVideoList">
+            <div style="font-size:0.76rem;color:var(--text-muted);">Sign in with a Pro API key to manage your 5-video HDD library.</div>
+          </div>
+        </div>
+
         <div class="studio-section">
           <div class="studio-label" id="lblEngineSection">Part B — Vision Engine &amp; WERR Scheduler</div>
           <select id="cfgDetector" class="studio-select">
             <option value="opencv_fast">OpenCV Fast (HSV + Contour CPU)</option>
-            <option value="openvino_yolo">OpenVINO YOLOv8n (Real Broadcast CPU)</option>
+            <option value="openvino_yolo">OpenVINO YOLOv8n (Real Broadcast CPU · Pro)</option>
           </select>
           <div class="studio-row" style="justify-content:space-between;">
             <span style="font-size:0.78rem; color:var(--text-muted);" id="lblKeyframe">WERR Keyframe Interval</span>
@@ -182,12 +201,12 @@
             <button class="btn active" id="btnApplyConfig" style="flex:1 1 160px;">Apply &amp; Hot-Swap Live</button>
             <button class="btn btn-warn" id="btnRestartStream" style="flex:0 1 auto;">Restart</button>
           </div>
-          <div class="studio-banner" id="studioBanner">Enter admin token to unlock live CV control.</div>
+          <div class="studio-banner" id="studioBanner">Sign in with a Pro API key to unlock CV controls and your 5-video library.</div>
         </div>
       </div>
     </aside>
   </main>
 
-  <script type="module" src="src/cv_studio.js?v=20261203j"></script>
+  <script type="module" src="src/cv_studio.js?v=20261203k"></script>
 </body>
 </html>

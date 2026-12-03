@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>WERR Pitch Tracker — 2D/2.5D Live Match Telemetry &amp; Z/9Z Boundary Radar</title>
   <meta name="description" content="Zero-dependency 60fps 2D/2.5D Live Match Tracker powered by WERR Procedural Boundary Dynamics, Z/9Z Modular Residue Chassis, and Lean 4 MatchRV." />
-  <link rel="stylesheet" href="styles/main.css?v=20261203j" />
+  <link rel="stylesheet" href="styles/main.css?v=20261203k" />
 </head>
 <body>
   <header class="topbar">
@@ -23,7 +23,8 @@
       <button class="btn" id="btnHeatmap">Heatmap</button>
       <button class="btn" id="btnVoronoi">Voronoi</button>
       <button class="btn active" id="btnTrail">Ball Trail</button>
-      <button class="btn active" id="btnBridge">OED Bridge: ON</button>
+      <button class="btn" id="btnBridge">OED Bridge: PRO</button>
+      <button class="btn" id="btnAuth" style="border-color:rgba(16,185,129,0.5);color:#6ee7b7;">Pro Login / Apply</button>
       <button class="btn" id="btnLang">TR / EN</button>
       <a class="btn" href="cv.html" style="text-decoration:none; border-color: rgba(6,182,212,0.55); color:#67e8f9;">CV Studio</a>
       <a class="btn" href="widget/demo-embed.html" style="text-decoration:none;">B2B Widget</a>
@@ -70,9 +71,8 @@
           <select id="sourceSelect">
             <option value="synthetic">Live Synthetic Match (20 Hz)</option>
             <option value="replay">Sample Open-Data Replay (10 Hz)</option>
-            <option value="ws">Hybrid WebSocket Stream</option>
+            <option value="ws">Live Stream &amp; Phase 3 CV</option>
           </select>
-          <input type="text" id="wsUrlInput" value="wss://tracker-ws.werr.io/ws" placeholder="ws://127.0.0.1:8765/ws" style="display:none; width:195px;" />
           <select id="wsModeSelect" style="display:none;">
             <option value="replay">WS: Open-Data Replay</option>
             <option value="synthetic">WS: Synthetic Stream</option>
@@ -162,6 +162,6 @@
     </aside>
   </main>
 
-  <script type="module" src="src/app.js?v=20261203j"></script>
+  <script type="module" src="src/app.js?v=20261203k"></script>
 </body>
 </html>
