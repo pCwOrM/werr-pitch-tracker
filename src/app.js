@@ -5,9 +5,9 @@ import {
   evaluatePitchTelemetry,
   regimeLabel,
   synthesizeTacticalPlayers,
-} from "./werr_pitch_kernel.js?v=20261203h";
-import { PitchRenderer } from "./pitch_renderer.js?v=20261203h";
-import { MatchSimulator } from "./match_simulator.js?v=20261203h";
+} from "./werr_pitch_kernel.js?v=20261203i";
+import { PitchRenderer } from "./pitch_renderer.js?v=20261203i";
+import { MatchSimulator } from "./match_simulator.js?v=20261203i";
 
 const canvas = document.getElementById("pitchCanvas");
 const renderer = new PitchRenderer(canvas);
@@ -424,22 +424,22 @@ document.getElementById("btnSpeed").onclick = (e) => {
   e.target.textContent = `${speedMult}x`;
 };
 
+function syncWsToolbarVisibility() {
+  const showWs = sourceMode === "ws";
+  const wsModeVal = document.getElementById("wsModeSelect").value;
+  const showLive = showWs && wsModeVal.startsWith("live:");
+  document.getElementById("wsUrlInput").style.display = showWs ? "inline-block" : "none";
+  document.getElementById("wsModeSelect").style.display = showWs ? "inline-block" : "none";
+  document.getElementById("wsFixtureSelect").style.display = showLive ? "inline-block" : "none";
+  document.getElementById("wsFixtureInput").style.display = showLive ? "inline-block" : "none";
+  document.getElementById("btnLoadFixtures").style.display = showLive ? "inline-block" : "none";
+  document.getElementById("btnWsConnect").style.display = showWs ? "inline-block" : "none";
+}
+
 document.getElementById("sourceSelect").onchange = (e) => {
   sourceMode = e.target.value;
-  const wsInput = document.getElementById("wsUrlInput");
-  const wsMode = document.getElementById("wsModeSelect");
-  const wsFixSel = document.getElementById("wsFixtureSelect");
-  const wsFixture = document.getElementById("wsFixtureInput");
-  const wsLoadBtn = document.getElementById("btnLoadFixtures");
-  const wsBtn = document.getElementById("btnWsConnect");
   const showWs = sourceMode === "ws";
-
-  wsInput.style.display = showWs ? "inline-block" : "none";
-  wsMode.style.display = showWs ? "inline-block" : "none";
-  wsFixSel.style.display = showWs ? "inline-block" : "none";
-  wsFixture.style.display = showWs ? "inline-block" : "none";
-  wsLoadBtn.style.display = showWs ? "inline-block" : "none";
-  wsBtn.style.display = showWs ? "inline-block" : "none";
+  syncWsToolbarVisibility();
 
   if (ws && !showWs) {
     ws.onclose = null;
@@ -460,6 +460,7 @@ document.getElementById("sourceSelect").onchange = (e) => {
 };
 
 document.getElementById("wsModeSelect").onchange = () => {
+  syncWsToolbarVisibility();
   if (sourceMode === "ws") connectWebSocket(buildWsUrl());
 };
 

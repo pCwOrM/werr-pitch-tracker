@@ -1,5 +1,5 @@
-import { WerrStreamBridge, evaluatePitchTelemetry } from "./werr_pitch_kernel.js?v=20261203h";
-import { PitchRenderer } from "./pitch_renderer.js?v=20261203h";
+import { WerrStreamBridge, evaluatePitchTelemetry } from "./werr_pitch_kernel.js?v=20261203i";
+import { PitchRenderer } from "./pitch_renderer.js?v=20261203i";
 
 const WS_BASE = "wss://tracker-ws.werr.io";
 const HTTP_BASE = "https://tracker-ws.werr.io";
@@ -21,6 +21,8 @@ let lastFrameTime = performance.now();
 let controlWs = null;
 let controlAuthed = false;
 let streamWs = null;
+let formHydrated = false;
+let formDirty = false;
 
 const el = {
   homeName: document.getElementById("homeName"),
@@ -35,6 +37,7 @@ const el = {
   valRegimePlayers: document.getElementById("valRegimePlayers"),
   pillWorker: document.getElementById("pillWorker"),
   pillYolo: document.getElementById("pillYolo"),
+  activeSourceMeta: document.getElementById("activeSourceMeta"),
   adminTokenInput: document.getElementById("adminTokenInput"),
   btnUnlock: document.getElementById("btnUnlock"),
   btnLock: document.getElementById("btnLock"),
@@ -75,6 +78,11 @@ const I18N = {
     unlock: "Unlock Control",
     lock: "Lock",
     tracker: "Live Tracker",
+    lblDetector: "Detector Engine",
+    lblProcMs: "Inference Latency",
+    lblSavings: "WERR CPU Savings",
+    lblRegimePlayers: "Tracked / Z/9Z",
+    resetCorners: "Reset Default",
     bannerDefault: "Enter admin token to unlock live CV control.",
   },
   tr: {
@@ -92,6 +100,11 @@ const I18N = {
     unlock: "Kontrolü Aç",
     lock: "Kilitle",
     tracker: "Canlı Takip",
+    lblDetector: "Algılayıcı Motor",
+    lblProcMs: "Çıkarım Gecikmesi",
+    lblSavings: "WERR CPU Tasarrufu",
+    lblRegimePlayers: "Takip / Z/9Z",
+    resetCorners: "Varsayılana Dön",
     bannerDefault: "Canlı CV kontrolünü açmak için yönetici anahtarını girin.",
   },
 };
@@ -137,23 +150,27 @@ function applyStatusSnapshot(st) {
   el.pillYolo.className = "badge-pill" + (st.yolo_ready ? " yolo" : "");
 
   el.valDetector.textContent = st.active_detector || "opencv_fast";
-  el.valProcMs.textContent = `${Number(st.proc_ms || 0).toFixed(2)} ms`;
+  el.valProcMs.textContent = `${Number(st.proc_ms || 0).toFixed(2)} ms · 60fps OED`;
   el.valSavings.textContent = `${Number(st.cpu_savings_pct || 0).toFixed(1)}%`;
+  if (el.activeSourceMeta) {
+    const srcLabel = st.source_type === "rtsp" ? (st.stream_url_masked || "RTSP") : (st.video_name || "sample_broadcast.mp4");
+    el.activeSourceMeta.textContent = `Active: ${srcLabel} · ${st.active_detector || "opencv_fast"} · KF ${st.keyframe_interval || 5}`;
+  }
 
   if (Array.isArray(st.available_videos) && st.available_videos.length > 0) {
     const cur = el.cfgVideoName.value;
     el.cfgVideoName.innerHTML = st.available_videos
       .map((name) => `<option value="${name}">${name}</option>`)
       .join("");
-    if (st.video_name && st.available_videos.includes(st.video_name)) {
-      el.cfgVideoName.value = st.video_name;
-    } else if (cur && st.available_videos.includes(cur)) {
+    if (cur && st.available_videos.includes(cur)) {
       el.cfgVideoName.value = cur;
+    } else if (st.video_name && st.available_videos.includes(st.video_name)) {
+      el.cfgVideoName.value = st.video_name;
     }
   }
 
-  // Hydrate form controls if user is not actively editing
-  if (document.activeElement?.tagName !== "INPUT" && document.activeElement?.tagName !== "SELECT") {
+  // Hydrate form controls once on initial load (or after Apply/Restart), never clobbering user edits
+  if (!formHydrated || !formDirty) {
     if (st.source_type) el.cfgSourceType.value = st.source_type;
     if (st.active_detector) el.cfgDetector.value = st.active_detector;
     if (typeof st.loop === "boolean") el.cfgLoop.checked = st.loop;
@@ -167,6 +184,7 @@ function applyStatusSnapshot(st) {
       writeCorners(st.src_corners);
     }
     updateSourceFieldsVisibility();
+    formHydrated = true;
   }
 
   if (st.last_error) {
@@ -265,11 +283,15 @@ function openControlChannel(token) {
         }
         return;
       }
-      if (msg?.status) applyStatusSnapshot(msg.status);
       if (msg?.ok) {
+        formDirty = false;
+        if (msg?.status) applyStatusSnapshot(msg.status);
         setBanner("Configuration hot-swapped on live CV worker.", "ok");
-      } else if (msg?.error) {
-        setBanner(`Rejected (${msg.code || 400}): ${msg.error}`, "err");
+      } else {
+        if (msg?.status) applyStatusSnapshot(msg.status);
+        if (msg?.error) {
+          setBanner(`Rejected (${msg.code || 400}): ${msg.error}`, "err");
+        }
       }
     };
 
@@ -353,17 +375,30 @@ document.getElementById("btnLang").onclick = () => {
   el.btnUnlock.textContent = t.unlock;
   el.btnLock.textContent = t.lock;
   document.getElementById("lnkTracker").textContent = t.tracker;
+  document.getElementById("lblDetector").textContent = t.lblDetector;
+  document.getElementById("lblProcMs").textContent = t.lblProcMs;
+  document.getElementById("lblSavings").textContent = t.lblSavings;
+  document.getElementById("lblRegimePlayers").textContent = t.lblRegimePlayers;
+  el.btnResetCorners.textContent = t.resetCorners;
 };
 
-el.cfgSourceType.onchange = updateSourceFieldsVisibility;
+const markDirty = () => { formDirty = true; };
+el.cfgSourceType.onchange = () => { markDirty(); updateSourceFieldsVisibility(); };
+el.cfgVideoName.onchange = markDirty;
+el.cfgStreamUrl.oninput = markDirty;
+el.cfgLoop.onchange = markDirty;
+el.cfgHomeName.oninput = markDirty;
+el.cfgAwayName.oninput = markDirty;
+el.cfgDetector.onchange = markDirty;
 el.cfgKeyframe.oninput = () => {
+  markDirty();
   el.valKeyframe.textContent = `${el.cfgKeyframe.value} frames`;
 };
 cornerInputs.forEach((pair) => {
-  pair.x.oninput = updateHomographySvg;
-  pair.y.oninput = updateHomographySvg;
+  pair.x.oninput = () => { markDirty(); updateHomographySvg(); };
+  pair.y.oninput = () => { markDirty(); updateHomographySvg(); };
 });
-el.btnResetCorners.onclick = () => writeCorners(DEFAULT_CORNERS);
+el.btnResetCorners.onclick = () => { markDirty(); writeCorners(DEFAULT_CORNERS); };
 
 el.btnUnlock.onclick = () => {
   openControlChannel(el.adminTokenInput.value.trim()).catch(() => {});
