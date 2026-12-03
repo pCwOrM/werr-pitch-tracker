@@ -1,5 +1,5 @@
-import { WerrStreamBridge, evaluatePitchTelemetry } from "./werr_pitch_kernel.js?v=20261203e";
-import { PitchRenderer } from "./pitch_renderer.js?v=20261203e";
+import { WerrStreamBridge, evaluatePitchTelemetry } from "./werr_pitch_kernel.js?v=20261203f";
+import { PitchRenderer } from "./pitch_renderer.js?v=20261203f";
 
 const WS_BASE = "wss://tracker-ws.werr.io";
 const HTTP_BASE = "https://tracker-ws.werr.io";
@@ -197,11 +197,13 @@ function connectCvStream() {
     try {
       const data = JSON.parse(evt.data);
       const tSec = Number(data.t_sec ?? 0);
-      streamBridge.pushSnapshot(tSec, data.ball, data.players || []);
+      const players = data.players || [];
+      const werr = data.werr || evaluatePitchTelemetry(data.ball, players, prevMomentum);
+      streamBridge.pushAnchor({ ball: data.ball, players, werr }, performance.now());
       el.homeName.textContent = data.home_name || "CV HOME";
       el.awayName.textContent = data.away_name || "CV AWAY";
-      const homeCnt = (data.players || []).filter((p) => p.team === "home").length;
-      const awayCnt = (data.players || []).filter((p) => p.team === "away").length;
+      const homeCnt = players.filter((p) => p.team === "home").length;
+      const awayCnt = players.filter((p) => p.team === "away").length;
       el.homePlayersMeta.textContent = `${homeCnt} Players`;
       el.awayPlayersMeta.textContent = `${awayCnt} Players`;
       el.scoreDigits.textContent = `${data.score?.home ?? 0} - ${data.score?.away ?? 0}`;
@@ -211,7 +213,7 @@ function connectCvStream() {
 
       if (data.cv_meta) {
         if (data.cv_meta.detector_engine) el.valDetector.textContent = data.cv_meta.detector_engine;
-        if (data.cv_meta.proc_ms !== undefined) el.valProcMs.textContent = `${Number(data.cv_meta.proc_ms).toFixed(2)} ms`;
+        if (data.cv_meta.proc_ms !== undefined) el.valProcMs.textContent = `${Number(data.cv_meta.proc_ms).toFixed(2)} ms · 60fps OED`;
         if (data.cv_meta.cpu_savings_pct !== undefined) el.valSavings.textContent = `${Number(data.cv_meta.cpu_savings_pct).toFixed(1)}%`;
       }
     } catch {}
@@ -303,10 +305,9 @@ async function sendControlCmd(payload) {
 }
 
 function renderLoop(now) {
-  const dt = Math.min(0.08, Math.max(0.001, (now - lastFrameTime) / 1000));
   lastFrameTime = now;
 
-  const smooth = streamBridge.sample(dt);
+  const smooth = streamBridge.sample(now);
   if (smooth) {
     const werr = evaluatePitchTelemetry(smooth.ball, smooth.players, prevMomentum);
     prevMomentum = werr.pressure_home - werr.pressure_away;
@@ -321,18 +322,18 @@ function renderLoop(now) {
 
 // Event Wiring
 document.getElementById("btnCam2d").onclick = () => {
-  renderer.setCamera("2d");
+  renderer.setMode("2d");
   document.getElementById("btnCam2d").classList.add("active");
   document.getElementById("btnCam25d").classList.remove("active");
 };
 document.getElementById("btnCam25d").onclick = () => {
-  renderer.setCamera("2.5d");
+  renderer.setMode("2.5d");
   document.getElementById("btnCam25d").classList.add("active");
   document.getElementById("btnCam2d").classList.remove("active");
 };
 document.getElementById("btnRadar").onclick = (e) => {
-  const next = !renderer.options.showRadar;
-  renderer.setOption("showRadar", next);
+  const next = !renderer.layers.werrRadar;
+  renderer.setLayer("werrRadar", next);
   e.target.classList.toggle("active", next);
 };
 document.getElementById("btnLang").onclick = () => {

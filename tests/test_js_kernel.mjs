@@ -63,4 +63,13 @@ const gap = bridge.sample(1600); // 500ms network gap -> OED damping
 assert.ok(Number.isFinite(gap.ball.x) && gap.ball.x >= 1 && gap.ball.x <= 99);
 assert.ok(gap.gapMs > 0);
 
+// Verify C1 continuity across anchor boundary (no stop-start zero derivative snap)
+const bridgeC1 = new WerrStreamBridge();
+bridgeC1.pushAnchor({ ball: { x: 40, y: 50, z: 0 }, players: pInit, werr: { regime_mod9: 3 } }, 2000);
+bridgeC1.pushAnchor({ ball: { x: 50, y: 50, z: 0 }, players: pInit, werr: { regime_mod9: 3 } }, 2100);
+const b1 = bridgeC1.sample(2195).ball.x;
+bridgeC1.pushAnchor({ ball: { x: 60, y: 50, z: 0 }, players: pNext, werr: { regime_mod9: 3 } }, 2200);
+const b2 = bridgeC1.sample(2205).ball.x;
+assert.ok(b2 > b1 && Math.abs(b2 - b1) < 3.0, "C1 boundary transition must advance smoothly without snapping");
+
 console.log("ALL JS KERNEL TESTS PASSED");

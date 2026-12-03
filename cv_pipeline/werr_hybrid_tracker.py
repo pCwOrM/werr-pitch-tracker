@@ -276,6 +276,63 @@ def _detect_objects_openvino_yolo(
     return ball_xy, players, raw_count
 
 
+def _assign_persistent_ids(
+    prev_players: List[Dict[str, Any]],
+    new_players: List[Dict[str, Any]],
+    prev_vel: Dict[str, Tuple[float, float]],
+) -> Tuple[List[Dict[str, Any]], Dict[str, Tuple[float, float]]]:
+    """Maintain stable player IDs across frames via nearest-neighbor matching."""
+    if not prev_players:
+        return new_players, {p["id"]: (0.0, 0.0) for p in new_players}
+
+    assigned: List[Dict[str, Any]] = []
+    next_vel: Dict[str, Tuple[float, float]] = {}
+
+    for team in ("home", "away"):
+        prev_team = [p for p in prev_players if p.get("team") == team]
+        new_team = [p for p in new_players if p.get("team") == team]
+        used_prev = set()
+        used_ids = set()
+
+        # First pass: match nearest previous player within 25.0 pitch units
+        for np_obj in new_team:
+            best_idx = -1
+            best_d = 25.0
+            for idx, pp in enumerate(prev_team):
+                if idx in used_prev:
+                    continue
+                d = math.hypot(np_obj["x"] - pp["x"], np_obj["y"] - pp["y"])
+                if d < best_d:
+                    best_d = d
+                    best_idx = idx
+            if best_idx >= 0:
+                used_prev.add(best_idx)
+                pp = prev_team[best_idx]
+                pid = str(pp["id"])
+                used_ids.add(pid)
+                dx = max(-2.5, min(2.5, np_obj["x"] - pp["x"]))
+                dy = max(-2.5, min(2.5, np_obj["y"] - pp["y"]))
+                ovx, ovy = prev_vel.get(pid, (0.0, 0.0))
+                next_vel[pid] = (0.65 * dx + 0.35 * ovx, 0.65 * dy + 0.35 * ovy)
+                assigned.append({**np_obj, "id": pid, "num": pp.get("num", np_obj.get("num", 1))})
+            else:
+                assigned.append({**np_obj, "_unmatched": True})
+
+        prefix = "H" if team == "home" else "A"
+        free_num = 1
+        for item in assigned:
+            if item.get("team") == team and item.pop("_unmatched", False):
+                while f"{prefix}{free_num}" in used_ids:
+                    free_num += 1
+                pid = f"{prefix}{free_num}"
+                used_ids.add(pid)
+                item["id"] = pid
+                item["num"] = free_num
+                next_vel[pid] = (0.0, 0.0)
+
+    return assigned, next_vel
+
+
 def _compute_homography(src_corners: List[List[float]]) -> Any:
     import cv2
     import numpy as np
@@ -441,6 +498,7 @@ async def run_video_pipeline(
     last_ball = (50.0, 50.0)
     vel = (0.0, 0.0)
     last_players: List[Dict[str, Any]] = []
+    player_vel: Dict[str, Tuple[float, float]] = {}
     t_sec = 0.0
 
     while True:
@@ -483,18 +541,33 @@ async def run_video_pipeline(
             raw_yolo_dets = 0
             if run_det:
                 if state["detector"] == "openvino_yolo" and yolo_model is not None:
-                    new_ball, new_players, raw_yolo_dets = _detect_objects_openvino_yolo(frame, H, yolo_model)
+                    new_ball, new_players, raw_yolo_dets = await asyncio.to_thread(
+                        _detect_objects_openvino_yolo, frame, H, yolo_model
+                    )
                 else:
                     new_ball, new_players = _detect_objects_opencv(frame, H)
                 vel = (new_ball[0] - last_ball[0], new_ball[1] - last_ball[1])
                 last_ball = new_ball
                 if new_players:
-                    last_players = new_players
+                    last_players, player_vel = _assign_persistent_ids(last_players, new_players, player_vel)
             else:
                 last_ball = (
                     round(max(0.0, min(100.0, last_ball[0] + vel[0] * 0.85)), 2),
                     round(max(0.0, min(100.0, last_ball[1] + vel[1] * 0.85)), 2),
                 )
+                if last_players:
+                    moved: List[Dict[str, Any]] = []
+                    for p in last_players:
+                        pvx, pvy = player_vel.get(str(p["id"]), (0.0, 0.0))
+                        pvx *= 0.85
+                        pvy *= 0.85
+                        player_vel[str(p["id"])] = (pvx, pvy)
+                        moved.append({
+                            **p,
+                            "x": round(max(1.0, min(99.0, p["x"] + pvx)), 2),
+                            "y": round(max(1.0, min(99.0, p["y"] + pvy)), 2),
+                        })
+                    last_players = moved
 
             last_proc_ms = (time.perf_counter() - t0) * 1000.0
             summary = scheduler.summary()

@@ -432,9 +432,39 @@ export class MatchStateMachine {
 
 /**
  * 60fps Deterministic WERR OED Sub-Frame Stream Bridge:
- * Bridges 1 Hz - 10 Hz or jittery WebSocket packets with Cubic Hermite splines
- * and Z/9Z-modulated OED homeostatic velocity damping during network gaps.
+ * Bridges 1 Hz - 10 Hz or jittery WebSocket/CV packets with true C1-continuous
+ * Cubic Hermite splines and Z/9Z-modulated OED v4.0 homeostatic velocity damping.
  */
+function _clampCoord(v) {
+  return Math.max(1.0, Math.min(99.0, v));
+}
+
+function _clampVel(vx, vy, maxSpeed) {
+  const sp = Math.hypot(vx, vy);
+  if (sp <= maxSpeed || sp < 1e-6) return { vx, vy };
+  const s = maxSpeed / sp;
+  return { vx: vx * s, vy: vy * s };
+}
+
+function _hermitePos(p0, m0, p1, m1, t, dtSec) {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  const h00 = 2.0 * t3 - 3.0 * t2 + 1.0;
+  const h10 = t3 - 2.0 * t2 + t;
+  const h01 = -2.0 * t3 + 3.0 * t2;
+  const h11 = t3 - t2;
+  return h00 * p0 + h10 * (m0 * dtSec) + h01 * p1 + h11 * (m1 * dtSec);
+}
+
+function _hermiteVel(p0, m0, p1, m1, t, dtSec) {
+  const t2 = t * t;
+  const dh00 = 6.0 * t2 - 6.0 * t;
+  const dh10 = 3.0 * t2 - 4.0 * t + 1.0;
+  const dh01 = -6.0 * t2 + 6.0 * t;
+  const dh11 = 3.0 * t2 - 2.0 * t;
+  return (dh00 * p0 + dh01 * p1) / dtSec + dh10 * m0 + dh11 * m1;
+}
+
 export class WerrStreamBridge {
   constructor() {
     this.reset();
@@ -446,77 +476,57 @@ export class WerrStreamBridge {
     this.prevArrivalMs = 0;
     this.currArrivalMs = 0;
     this.intervalMs = 100.0;
-    this.ballVel = { vx: 0, vy: 0 };
-    this.playerVel = new Map();
+    this.prevBallVel = { vx: 0, vy: 0 };
+    this.currBallVel = { vx: 0, vy: 0 };
+    this.prevPlayerVel = new Map();
+    this.currPlayerVel = new Map();
   }
 
   hasData() {
     return this.currFrame !== null;
   }
 
-  pushAnchor(frame, nowMs = typeof performance !== "undefined" ? performance.now() : Date.now()) {
-    if (!this.currFrame) {
-      this.prevFrame = frame;
-      this.currFrame = frame;
-      this.prevArrivalMs = nowMs;
-      this.currArrivalMs = nowMs;
-      this.ballVel = { vx: 0, vy: 0 };
-      this.playerVel.clear();
-      return;
-    }
-
-    // Sample current displayed state so transitions never snap visually
-    const displayed = this.sample(nowMs);
-    const measuredDt = Math.max(20, nowMs - this.currArrivalMs);
-    if (measuredDt <= 1500) {
-      this.intervalMs = Math.max(60, Math.min(1200, 0.75 * this.intervalMs + 0.25 * measuredDt));
-    }
-
-    const dtSec = Math.max(0.05, this.intervalMs / 1000.0);
-    this.ballVel = {
-      vx: (frame.ball.x - displayed.ball.x) / dtSec,
-      vy: (frame.ball.y - displayed.ball.y) / dtSec,
-    };
-
-    const dispMap = new Map((displayed.players || []).map((p) => [p.id, p]));
-    this.playerVel.clear();
-    for (const p of frame.players || []) {
-      const dp = dispMap.get(p.id);
-      if (dp) {
-        this.playerVel.set(p.id, { vx: (p.x - dp.x) / dtSec, vy: (p.y - dp.y) / dtSec });
-      }
-    }
-
-    this.prevFrame = displayed;
-    this.currFrame = frame;
-    this.prevArrivalMs = this.currArrivalMs;
-    this.currArrivalMs = nowMs;
-  }
-
-  sample(nowMs = typeof performance !== "undefined" ? performance.now() : Date.now()) {
+  _sampleInternal(nowMs) {
     if (!this.currFrame) return null;
-    if (!this.prevFrame) return this.currFrame;
+    if (!this.prevFrame) {
+      return {
+        ball: this.currFrame.ball,
+        players: this.currFrame.players || [],
+        werr: this.currFrame.werr,
+        bridged: false,
+        gapMs: 0,
+        ballVel: { vx: 0, vy: 0 },
+        playerVel: new Map(),
+      };
+    }
 
     const elapsedMs = Math.max(0, nowMs - this.currArrivalMs);
-    const alpha = elapsedMs / Math.max(40, this.intervalMs);
+    const spanMs = Math.max(60.0, this.intervalMs);
+    const dtSec = spanMs / 1000.0;
+    const alpha = elapsedMs / spanMs;
 
     if (alpha <= 1.0) {
-      // Smoothstep / Cubic Hermite blend between displayed start and incoming anchor
       const t = alpha;
-      const s = t * t * (3.0 - 2.0 * t);
-      const bx = this.prevFrame.ball.x + (this.currFrame.ball.x - this.prevFrame.ball.x) * s;
-      const by = this.prevFrame.ball.y + (this.currFrame.ball.y - this.prevFrame.ball.y) * s;
-      const bz = (this.prevFrame.ball.z || 0) + ((this.currFrame.ball.z || 0) - (this.prevFrame.ball.z || 0)) * s;
+      const bx = _clampCoord(_hermitePos(this.prevFrame.ball.x, this.prevBallVel.vx, this.currFrame.ball.x, this.currBallVel.vx, t, dtSec));
+      const by = _clampCoord(_hermitePos(this.prevFrame.ball.y, this.prevBallVel.vy, this.currFrame.ball.y, this.currBallVel.vy, t, dtSec));
+      const bz = (this.prevFrame.ball.z || 0) + ((this.currFrame.ball.z || 0) - (this.prevFrame.ball.z || 0)) * t;
+      const bvx = _hermiteVel(this.prevFrame.ball.x, this.prevBallVel.vx, this.currFrame.ball.x, this.currBallVel.vx, t, dtSec);
+      const bvy = _hermiteVel(this.prevFrame.ball.y, this.prevBallVel.vy, this.currFrame.ball.y, this.currBallVel.vy, t, dtSec);
 
       const prevMap = new Map((this.prevFrame.players || []).map((p) => [p.id, p]));
+      const pVelOut = new Map();
       const players = (this.currFrame.players || []).map((p) => {
         const pp = prevMap.get(p.id);
         if (!pp) return p;
-        return {
-          ...p,
-          x: pp.x + (p.x - pp.x) * s,
-          y: pp.y + (p.y - pp.y) * s,
-        };
+        const m0 = this.prevPlayerVel.get(p.id) || { vx: 0, vy: 0 };
+        const m1 = this.currPlayerVel.get(p.id) || { vx: 0, vy: 0 };
+        const px = _clampCoord(_hermitePos(pp.x, m0.vx, p.x, m1.vx, t, dtSec));
+        const py = _clampCoord(_hermitePos(pp.y, m0.vy, p.y, m1.vy, t, dtSec));
+        pVelOut.set(p.id, {
+          vx: _hermiteVel(pp.x, m0.vx, p.x, m1.vx, t, dtSec),
+          vy: _hermiteVel(pp.y, m0.vy, p.y, m1.vy, t, dtSec),
+        });
+        return { ...p, x: px, y: py };
       });
 
       return {
@@ -525,25 +535,30 @@ export class WerrStreamBridge {
         werr: this.currFrame.werr,
         bridged: true,
         gapMs: 0,
+        ballVel: { vx: bvx, vy: bvy },
+        playerVel: pVelOut,
       };
     }
 
-    // WERR OED v4.0 Homeostatic Velocity Damping during network/API gaps (capped at 1.5s)
-    const extraSec = Math.min(1.5, (elapsedMs - this.intervalMs) / 1000.0);
+    // WERR OED v4.0 Homeostatic Velocity Damping during CPU/network gaps (capped at 2.5s)
+    const extraSec = Math.min(2.5, (elapsedMs - spanMs) / 1000.0);
     const regime = this.currFrame.werr?.regime_mod9 ?? 3;
-    const k = regime === 0 ? 5.0 : regime === 6 ? 3.2 : 1.8;
-    const damp = (1.0 - Math.exp(-k * extraSec)) / k;
+    const k = regime === 0 ? 4.2 : regime === 6 ? 2.6 : 1.5;
+    const expDamp = Math.exp(-k * extraSec);
+    const damp = (1.0 - expDamp) / k;
 
-    const bx = Math.max(1, Math.min(99, this.currFrame.ball.x + this.ballVel.vx * damp));
-    const by = Math.max(1, Math.min(99, this.currFrame.ball.y + this.ballVel.vy * damp));
+    const bx = _clampCoord(this.currFrame.ball.x + this.currBallVel.vx * damp);
+    const by = _clampCoord(this.currFrame.ball.y + this.currBallVel.vy * damp);
 
+    const pVelOut = new Map();
     const players = (this.currFrame.players || []).map((p) => {
-      const pv = this.playerVel.get(p.id);
+      const pv = this.currPlayerVel.get(p.id);
       if (!pv) return p;
+      pVelOut.set(p.id, { vx: pv.vx * expDamp, vy: pv.vy * expDamp });
       return {
         ...p,
-        x: Math.max(1, Math.min(99, p.x + pv.vx * damp)),
-        y: Math.max(1, Math.min(99, p.y + pv.vy * damp)),
+        x: _clampCoord(p.x + pv.vx * damp),
+        y: _clampCoord(p.y + pv.vy * damp),
       };
     });
 
@@ -552,7 +567,82 @@ export class WerrStreamBridge {
       players,
       werr: this.currFrame.werr,
       bridged: true,
-      gapMs: Math.round(elapsedMs - this.intervalMs),
+      gapMs: Math.round(elapsedMs - spanMs),
+      ballVel: { vx: this.currBallVel.vx * expDamp, vy: this.currBallVel.vy * expDamp },
+      playerVel: pVelOut,
+    };
+  }
+
+  pushAnchor(frame, nowMs = typeof performance !== "undefined" ? performance.now() : Date.now()) {
+    if (!this.currFrame) {
+      this.prevFrame = frame;
+      this.currFrame = frame;
+      this.prevArrivalMs = nowMs;
+      this.currArrivalMs = nowMs;
+      this.prevBallVel = { vx: 0, vy: 0 };
+      this.currBallVel = { vx: 0, vy: 0 };
+      this.prevPlayerVel.clear();
+      this.currPlayerVel.clear();
+      return;
+    }
+
+    const displayed = this._sampleInternal(nowMs);
+    const measuredDt = Math.max(20, nowMs - this.currArrivalMs);
+    if (measuredDt <= 2500) {
+      const clampedDt = Math.max(80, Math.min(1800, measuredDt));
+      this.intervalMs = 0.7 * this.intervalMs + 0.3 * clampedDt;
+    }
+
+    const dtSec = Math.max(0.06, this.intervalMs / 1000.0);
+    const rawTargetBallVel = {
+      vx: (frame.ball.x - displayed.ball.x) / dtSec,
+      vy: (frame.ball.y - displayed.ball.y) / dtSec,
+    };
+    const entryBallVel = _clampVel(displayed.ballVel.vx, displayed.ballVel.vy, 42.0);
+    const exitBallVel = _clampVel(
+      0.65 * rawTargetBallVel.vx + 0.35 * entryBallVel.vx,
+      0.65 * rawTargetBallVel.vy + 0.35 * entryBallVel.vy,
+      42.0
+    );
+
+    const dispMap = new Map((displayed.players || []).map((p) => [p.id, p]));
+    const nextPrevPVel = new Map();
+    const nextCurrPVel = new Map();
+    for (const p of frame.players || []) {
+      const dp = dispMap.get(p.id);
+      if (dp) {
+        const eVel = _clampVel(
+          (displayed.playerVel.get(p.id)?.vx ?? 0),
+          (displayed.playerVel.get(p.id)?.vy ?? 0),
+          14.0
+        );
+        const tVx = (p.x - dp.x) / dtSec;
+        const tVy = (p.y - dp.y) / dtSec;
+        const cVel = _clampVel(0.65 * tVx + 0.35 * eVel.vx, 0.65 * tVy + 0.35 * eVel.vy, 14.0);
+        nextPrevPVel.set(p.id, eVel);
+        nextCurrPVel.set(p.id, cVel);
+      }
+    }
+
+    this.prevFrame = { ball: displayed.ball, players: displayed.players, werr: displayed.werr };
+    this.currFrame = frame;
+    this.prevBallVel = entryBallVel;
+    this.currBallVel = exitBallVel;
+    this.prevPlayerVel = nextPrevPVel;
+    this.currPlayerVel = nextCurrPVel;
+    this.prevArrivalMs = this.currArrivalMs;
+    this.currArrivalMs = nowMs;
+  }
+
+  sample(nowMs = typeof performance !== "undefined" ? performance.now() : Date.now()) {
+    const res = this._sampleInternal(nowMs);
+    if (!res) return null;
+    return {
+      ball: res.ball,
+      players: res.players,
+      werr: res.werr,
+      bridged: res.bridged,
+      gapMs: res.gapMs,
     };
   }
 }
