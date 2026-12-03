@@ -1,5 +1,5 @@
-import { WerrStreamBridge, evaluatePitchTelemetry } from "./werr_pitch_kernel.js?v=20261203k";
-import { PitchRenderer } from "./pitch_renderer.js?v=20261203k";
+import { WerrStreamBridge, evaluatePitchTelemetry } from "./werr_pitch_kernel.js?v=20261203l";
+import { PitchRenderer } from "./pitch_renderer.js?v=20261203l";
 import {
   API_ORIGIN,
   WS_CONTROL_URL,
@@ -10,7 +10,7 @@ import {
   isProActive,
   onAuthChange,
   openAuthModal,
-} from "./auth_client.js?v=20261203k";
+} from "./auth_client.js?v=20261203l";
 
 const DEFAULT_CORNERS = [
   [110, 68],

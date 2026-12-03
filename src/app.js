@@ -5,9 +5,9 @@ import {
   evaluatePitchTelemetry,
   regimeLabel,
   synthesizeTacticalPlayers,
-} from "./werr_pitch_kernel.js?v=20261203k";
-import { PitchRenderer } from "./pitch_renderer.js?v=20261203k";
-import { MatchSimulator } from "./match_simulator.js?v=20261203k";
+} from "./werr_pitch_kernel.js?v=20261203l";
+import { PitchRenderer } from "./pitch_renderer.js?v=20261203l";
+import { MatchSimulator } from "./match_simulator.js?v=20261203l";
 import {
   API_ORIGIN,
   WS_ORIGIN,
@@ -16,7 +16,7 @@ import {
   isProActive,
   onAuthChange,
   openAuthModal,
-} from "./auth_client.js?v=20261203k";
+} from "./auth_client.js?v=20261203l";
 
 const canvas = document.getElementById("pitchCanvas");
 const renderer = new PitchRenderer(canvas);

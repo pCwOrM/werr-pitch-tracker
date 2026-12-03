@@ -103,7 +103,7 @@ function ensureModal(getLang) {
 
       <div id="paneLogin" class="werr-modal-pane">
         <p class="werr-modal-desc" id="loginDesc">Enter your approved Pro API key to unlock 60fps OED Bridge, OpenVINO YOLOv8n, and your 5-video HDD library.</p>
-        <input type="password" id="authKeyInput" class="studio-input" placeholder="wpt_..." />
+        <input type="password" id="authKeyInput" class="studio-input" placeholder="wpt_..." autocomplete="off" />
         <div class="studio-row">
           <button class="btn active" id="authLoginSubmit" style="flex:1;">Unlock Pro Features</button>
           <button class="btn" id="authLogoutBtn" style="display:none;">Sign Out</button>
@@ -154,17 +154,26 @@ function ensureModal(getLang) {
     banner.style.display = "none";
   };
 
-  modalEl.querySelector("#authLoginSubmit").onclick = async () => {
-    const key = modalEl.querySelector("#authKeyInput").value.trim();
+  const keyInput = modalEl.querySelector("#authKeyInput");
+  const submitLogin = async () => {
+    const key = keyInput.value.trim();
     const res = await verifyProToken(key);
     if (res.ok) {
+      keyInput.value = "";
       setModalBanner(
         getLang() === "tr" ? `Hoş geldiniz, ${res.user.name}! Pro aktif.` : `Welcome, ${res.user.name}! Pro unlocked.`,
         "ok"
       );
-      setTimeout(close, 700);
+      setTimeout(close, 550);
     } else {
       setModalBanner(res.error || "Unauthorized", "err");
+    }
+  };
+  modalEl.querySelector("#authLoginSubmit").onclick = submitLogin;
+  keyInput.onkeydown = (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      submitLogin();
     }
   };
 

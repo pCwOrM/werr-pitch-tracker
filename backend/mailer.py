@@ -10,6 +10,7 @@ WERR Pitch Tracker Transactional Mailer (SMTP_SSL + Mandatory BCC)
 
 from __future__ import annotations
 
+import html
 import os
 import smtplib
 import ssl
@@ -62,6 +63,9 @@ def send_application_emails(user: Dict[str, Any], approve_url: str, reject_url: 
     email = user["email"]
     use_case = user["use_case"]
     lang = user.get("lang", "tr")
+    h_name = html.escape(str(name), quote=True)
+    h_email = html.escape(str(email), quote=True)
+    h_use = html.escape(str(use_case), quote=True)
 
     # 1. Admin notification with 1-click Approve / Reject links
     admin_subject = f"[WERR Pitch Tracker] Yeni Üyelik Başvurusu — {name} ({email})"
@@ -76,9 +80,9 @@ def send_application_emails(user: Dict[str, Any], approve_url: str, reject_url: 
     admin_html = f"""
     <div style="font-family:Inter,Arial,sans-serif;max-width:580px;margin:0 auto;background:#0d1422;color:#e6edf7;padding:24px;border-radius:12px;border:1px solid #1e2c45;">
       <h2 style="margin:0 0 12px;color:#06b6d4;">Yeni Pro Üyelik Başvurusu</h2>
-      <p style="margin:6px 0;"><strong>Ad Soyad:</strong> {name}</p>
-      <p style="margin:6px 0;"><strong>E-posta:</strong> {email}</p>
-      <p style="margin:6px 0;"><strong>Kullanım Amacı:</strong> {use_case}</p>
+      <p style="margin:6px 0;"><strong>Ad Soyad:</strong> {h_name}</p>
+      <p style="margin:6px 0;"><strong>E-posta:</strong> {h_email}</p>
+      <p style="margin:6px 0;"><strong>Kullanım Amacı:</strong> {h_use}</p>
       <div style="margin-top:20px;display:flex;gap:12px;">
         <a href="{approve_url}" style="background:#10b981;color:#04101d;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:700;">Onayla &amp; API Key Gönder</a>
         <a href="{reject_url}" style="background:#f43f5e;color:#ffffff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:700;">Reddet</a>
@@ -98,7 +102,7 @@ def send_application_emails(user: Dict[str, Any], approve_url: str, reject_url: 
         app_html = f"""
         <div style="font-family:Inter,Arial,sans-serif;max-width:560px;margin:0 auto;background:#0d1422;color:#e6edf7;padding:24px;border-radius:12px;border:1px solid #1e2c45;">
           <h2 style="margin:0 0 12px;color:#06b6d4;">Başvurunuz Alındı</h2>
-          <p>Merhaba <strong>{name}</strong>,</p>
+          <p>Merhaba <strong>{h_name}</strong>,</p>
           <p>WERR Pitch Tracker Pro üyelik başvurunuz yönetici onayına iletildi. Onaylandığında kişisel API anahtarınız size e-posta ile gönderilecektir.</p>
           <p style="color:#8a9bb8;font-size:12px;">WERR Technology · tracker.werr.io</p>
         </div>
@@ -114,7 +118,7 @@ def send_application_emails(user: Dict[str, Any], approve_url: str, reject_url: 
         app_html = f"""
         <div style="font-family:Inter,Arial,sans-serif;max-width:560px;margin:0 auto;background:#0d1422;color:#e6edf7;padding:24px;border-radius:12px;border:1px solid #1e2c45;">
           <h2 style="margin:0 0 12px;color:#06b6d4;">Application Received</h2>
-          <p>Hello <strong>{name}</strong>,</p>
+          <p>Hello <strong>{h_name}</strong>,</p>
           <p>Your WERR Pitch Tracker Pro membership application has been forwarded for review. Once approved, your personal API key will be sent to this address.</p>
           <p style="color:#8a9bb8;font-size:12px;">WERR Technology · tracker.werr.io</p>
         </div>

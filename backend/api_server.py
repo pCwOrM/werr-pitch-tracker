@@ -13,6 +13,7 @@ Provides:
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import math
 import os
@@ -20,9 +21,9 @@ import secrets
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
-from fastapi import FastAPI, File, Header, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, Header, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel
@@ -62,6 +63,11 @@ load_dotenv_file(ROOT / ".env")
 PUBLIC_API_ORIGIN = os.getenv("PUBLIC_API_ORIGIN", "https://tracker-ws.werr.io").rstrip("/")
 STAGE_DIR = Path(os.getenv("WERR_STAGE_DIR", "/tmp/werr_stage"))
 STAGE_DIR.mkdir(parents=True, exist_ok=True)
+if os.name == "posix":
+    try:
+        os.chmod(STAGE_DIR, 0o700)
+    except OSError:
+        pass
 
 app = FastAPI(title="WERR Pitch Tracker API", version="2.0.0", docs_url=None, redoc_url=None)
 app.add_middleware(
@@ -71,10 +77,21 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next: Any):
+    resp = await call_next(request)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    return resp
+
+
 store = MembershipStore()
 _CV_PUBLISHER_WS: Optional[WebSocket] = None
 _VIDEO_OP_FUTURES: Dict[str, asyncio.Future[Any]] = {}
 _STAGE_FILES: Dict[str, Dict[str, Any]] = {}
+_REGISTER_RATE: Dict[str, List[float]] = {}
 
 
 class RegisterRequest(BaseModel):
@@ -125,7 +142,19 @@ def get_cv_status() -> Dict[str, Any]:
 
 
 @app.post("/v1/auth/register")
-def register_member(req: RegisterRequest) -> JSONResponse:
+def register_member(req: RegisterRequest, request: Request) -> JSONResponse:
+    client_ip = (
+        request.headers.get("cf-connecting-ip")
+        or (request.client.host if request.client else "unknown")
+    ).strip()
+    now = time.time()
+    recent = [ts for ts in _REGISTER_RATE.get(client_ip, []) if now - ts < 600.0]
+    if len(recent) >= 5:
+        _REGISTER_RATE[client_ip] = recent
+        return JSONResponse(status_code=429, content={"ok": False, "error": "Too many applications. Please try again later."})
+    recent.append(now)
+    _REGISTER_RATE[client_ip] = recent
+
     ok, user_or_err, dec_token = store.register_applicant(req.name, req.email, req.use_case, req.lang)
     if not ok or not dec_token:
         return JSONResponse(status_code=400, content={"ok": False, "error": user_or_err.get("error", "Invalid input")})
@@ -158,7 +187,7 @@ def admin_decision(token: str = Query(...), action: str = Query(...)) -> HTMLRes
     approve = act == "approve"
     ok, user_or_err, raw_api_key = store.apply_decision(token, approve=approve)
     if not ok:
-        err = user_or_err.get("error", "Invalid token")
+        err = html.escape(str(user_or_err.get("error", "Invalid token")), quote=True)
         return HTMLResponse(
             f"<html><body style='font-family:sans-serif;background:#070b12;color:#fda4af;padding:32px;'><h2>Decision Error</h2><p>{err}</p></body></html>",
             status_code=400,
@@ -170,15 +199,18 @@ def admin_decision(token: str = Query(...), action: str = Query(...)) -> HTMLRes
         daemon=True,
     ).start()
 
-    title = "Approved & API Key Sent" if approve else "Application Rejected"
+    title = "Onaylandı &amp; API Key Gönderildi" if approve else "Başvuru Reddedildi"
     color = "#10b981" if approve else "#f43f5e"
+    safe_name = html.escape(str(user_or_err["name"]), quote=True)
+    safe_email = html.escape(str(user_or_err["email"]), quote=True)
+    safe_status = html.escape(str(user_or_err["status"]), quote=True)
     return HTMLResponse(
         f"""<!DOCTYPE html><html><body style="font-family:Inter,sans-serif;background:#070b12;color:#e6edf7;padding:40px;">
         <div style="max-width:520px;margin:0 auto;background:#0d1422;border:1px solid #1e2c45;border-radius:12px;padding:24px;">
           <h2 style="color:{color};margin-top:0;">{title}</h2>
-          <p><strong>Applicant:</strong> {user_or_err['name']} ({user_or_err['email']})</p>
-          <p><strong>Status:</strong> {user_or_err['status']}</p>
-          <p style="color:#8a9bb8;font-size:13px;">Notification email dispatched (with BCC to ask@answerr.me).</p>
+          <p><strong>Başvuru Sahibi:</strong> {safe_name} ({safe_email})</p>
+          <p><strong>Durum:</strong> {safe_status}</p>
+          <p style="color:#8a9bb8;font-size:13px;">Başvuru sahibine bilgilendirme e-postası gönderildi.</p>
         </div></body></html>""",
         status_code=200,
     )

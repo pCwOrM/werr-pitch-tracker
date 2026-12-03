@@ -55,6 +55,11 @@ class MembershipStore:
         self.db_path = Path(db_path) if db_path else default_db_path()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_schema()
+        if os.name == "posix":
+            try:
+                os.chmod(self.db_path, 0o600)
+            except OSError:
+                pass
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
