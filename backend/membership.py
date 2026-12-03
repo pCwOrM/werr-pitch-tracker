@@ -101,6 +101,9 @@ class MembershipStore:
                     created_at REAL NOT NULL,
                     UNIQUE(user_id, filename)
                 );
+
+                INSERT OR IGNORE INTO users (id, email, name, use_case, lang, status, created_at)
+                VALUES ('admin', 'admin@internal.local', 'Administrator', 'System Admin', 'tr', 'approved', 0);
                 """
             )
 
