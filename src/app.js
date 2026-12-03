@@ -5,9 +5,9 @@ import {
   evaluatePitchTelemetry,
   regimeLabel,
   synthesizeTacticalPlayers,
-} from "./werr_pitch_kernel.js?v=20261203i";
-import { PitchRenderer } from "./pitch_renderer.js?v=20261203i";
-import { MatchSimulator } from "./match_simulator.js?v=20261203i";
+} from "./werr_pitch_kernel.js?v=20261203j";
+import { PitchRenderer } from "./pitch_renderer.js?v=20261203j";
+import { MatchSimulator } from "./match_simulator.js?v=20261203j";
 
 const canvas = document.getElementById("pitchCanvas");
 const renderer = new PitchRenderer(canvas);
@@ -141,7 +141,9 @@ function processFrame(rawFrame, isReset = false) {
   ui.valRegime.className = `metric-value regime-${werr.regime_mod9}`;
   ui.valDanger.textContent = werr.danger_index.toFixed(2);
   ui.valLatency.textContent =
-    sourceMode === "ws" ? `${werr.latency_ms.toFixed(2)} ms · 60fps` : `${werr.latency_ms.toFixed(2)} ms`;
+    sourceMode === "ws"
+      ? `${werr.latency_ms.toFixed(2)} ms · ${streamBridge.isEnabled() ? "60fps" : "RAW"}`
+      : `${werr.latency_ms.toFixed(2)} ms`;
   ui.valIntegrity.textContent = filtered.integrity_ok
     ? `OK · ${integrityFilter.anomaliesFiltered} filtered`
     : `BLOCKED · ${integrityFilter.anomaliesFiltered} filtered`;
@@ -559,6 +561,7 @@ document.getElementById("btnLang").onclick = () => {
   document.getElementById("btnRadar").textContent = tr ? "Z/9Z Radarı" : "Z/9Z Radar";
   document.getElementById("btnHeatmap").textContent = tr ? "Isı Haritası" : "Heatmap";
   document.getElementById("btnTrail").textContent = tr ? "Top İzi" : "Ball Trail";
+  syncBridgeButton();
   document.getElementById("btnPlayPause").textContent = playing ? (tr ? "Duraklat" : "Pause") : (tr ? "Oynat" : "Play");
   document.getElementById("btnLoadFixtures").textContent = tr ? "Canlı Maçlar" : "Load Live Matches";
   document.getElementById("btnWsConnect").textContent = tr ? "Bağlan" : "Connect";
@@ -573,6 +576,25 @@ document.getElementById("btnLang").onclick = () => {
   document.getElementById("btnRefreshBoard").textContent = tr ? "Yenile" : "Refresh";
   document.getElementById("lblTimelineTitle").textContent = tr ? "Maç Olay Zaman Çizelgesi" : "Match Event Timeline";
   document.getElementById("lblArchTitle").textContent = tr ? "Sistem Mimarisi" : "System Architecture";
+};
+
+function syncBridgeButton() {
+  const btn = document.getElementById("btnBridge");
+  if (!btn) return;
+  const on = streamBridge.isEnabled();
+  btn.classList.toggle("active", on);
+  btn.textContent =
+    lang === "tr"
+      ? `OED Köprü: ${on ? "AÇIK" : "KAPALI"}`
+      : `OED Bridge: ${on ? "ON" : "OFF"}`;
+}
+
+const initBridgeParam = new URLSearchParams(window.location.search).get("bridge");
+streamBridge.setEnabled(initBridgeParam !== "off");
+syncBridgeButton();
+document.getElementById("btnBridge").onclick = () => {
+  streamBridge.setEnabled(!streamBridge.isEnabled());
+  syncBridgeButton();
 };
 
 document.getElementById("btnRefreshBoard").onclick = fetchLiveFixtures;

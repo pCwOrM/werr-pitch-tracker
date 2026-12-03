@@ -57,6 +57,9 @@
       <label>Fixture Picker
         <select id="cfgPicker"><option value="true">true</option><option value="false">false</option></select>
       </label>
+      <label>OED Bridge
+        <select id="cfgBridge"><option value="on">on (60fps)</option><option value="off">off (raw)</option></select>
+      </label>
       <div style="display:flex;align-items:flex-end;">
         <button class="btn primary" id="btnCopy">Copy Embed Code</button>
       </div>
@@ -80,13 +83,13 @@
     <werr-pitch-tracker mode="full" theme="light" lang="en" fixture-picker="true" home="ARSENAL" away="CHELSEA"></werr-pitch-tracker>
   </div>
 
-  <script type="module" src="./werr-pitch-widget.js?v=20261203i"></script>
+  <script type="module" src="./werr-pitch-widget.js?v=20261203j"></script>
   <script>
-    const els = ["cfgMode", "cfgCam", "cfgTheme", "cfgLang", "cfgPicker"].map((id) => document.getElementById(id));
+    const els = ["cfgMode", "cfgCam", "cfgTheme", "cfgLang", "cfgPicker", "cfgBridge"].map((id) => document.getElementById(id));
     const out = document.getElementById("embedOut");
     const updateCode = () => {
-      const [m, c, t, l, p] = els.map((e) => e.value);
-      out.textContent = `<script type="module" src="https://tracker.werr.io/widget/werr-pitch-widget.js"><\/script>\n<werr-pitch-tracker mode="${m}" camera="${c}" theme="${t}" lang="${l}" fixture-picker="${p}" ws-url="wss://tracker-ws.werr.io/ws"></werr-pitch-tracker>`;
+      const [m, c, t, l, p, b] = els.map((e) => e.value);
+      out.textContent = `<script type="module" src="https://tracker.werr.io/widget/werr-pitch-widget.js"><\/script>\n<werr-pitch-tracker mode="${m}" camera="${c}" theme="${t}" lang="${l}" fixture-picker="${p}" bridge="${b}" ws-url="wss://tracker-ws.werr.io/ws"></werr-pitch-tracker>`;
     };
     els.forEach((e) => (e.onchange = updateCode));
     document.getElementById("btnCopy").onclick = async () => {

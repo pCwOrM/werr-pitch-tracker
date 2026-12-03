@@ -72,4 +72,15 @@ bridgeC1.pushAnchor({ ball: { x: 60, y: 50, z: 0 }, players: pNext, werr: { regi
 const b2 = bridgeC1.sample(2205).ball.x;
 assert.ok(b2 > b1 && Math.abs(b2 - b1) < 3.0, "C1 boundary transition must advance smoothly without snapping");
 
+// 7. Parametric Bridge Toggle (off vs oed_60fps)
+bridgeC1.setEnabled(false);
+assert.equal(bridgeC1.isEnabled(), false);
+const rawSample = bridgeC1.sample(2250);
+assert.equal(rawSample.bridged, false);
+assert.equal(rawSample.ball.x, 60);
+bridgeC1.setEnabled(true);
+assert.equal(bridgeC1.isEnabled(), true);
+const resumed = bridgeC1.sample(2280);
+assert.equal(resumed.bridged, true);
+
 console.log("ALL JS KERNEL TESTS PASSED");

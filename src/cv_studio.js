@@ -1,5 +1,5 @@
-import { WerrStreamBridge, evaluatePitchTelemetry } from "./werr_pitch_kernel.js?v=20261203i";
-import { PitchRenderer } from "./pitch_renderer.js?v=20261203i";
+import { WerrStreamBridge, evaluatePitchTelemetry } from "./werr_pitch_kernel.js?v=20261203j";
+import { PitchRenderer } from "./pitch_renderer.js?v=20261203j";
 
 const WS_BASE = "wss://tracker-ws.werr.io";
 const HTTP_BASE = "https://tracker-ws.werr.io";
@@ -231,7 +231,9 @@ function connectCvStream() {
 
       if (data.cv_meta) {
         if (data.cv_meta.detector_engine) el.valDetector.textContent = data.cv_meta.detector_engine;
-        if (data.cv_meta.proc_ms !== undefined) el.valProcMs.textContent = `${Number(data.cv_meta.proc_ms).toFixed(2)} ms · 60fps OED`;
+        if (data.cv_meta.proc_ms !== undefined) {
+          el.valProcMs.textContent = `${Number(data.cv_meta.proc_ms).toFixed(2)} ms · ${streamBridge.isEnabled() ? "60fps OED" : "RAW"}`;
+        }
         if (data.cv_meta.cpu_savings_pct !== undefined) el.valSavings.textContent = `${Number(data.cv_meta.cpu_savings_pct).toFixed(1)}%`;
       }
     } catch {}
@@ -380,6 +382,26 @@ document.getElementById("btnLang").onclick = () => {
   document.getElementById("lblSavings").textContent = t.lblSavings;
   document.getElementById("lblRegimePlayers").textContent = t.lblRegimePlayers;
   el.btnResetCorners.textContent = t.resetCorners;
+  syncBridgeButton();
+};
+
+function syncBridgeButton() {
+  const btn = document.getElementById("btnBridge");
+  if (!btn) return;
+  const on = streamBridge.isEnabled();
+  btn.classList.toggle("active", on);
+  btn.textContent =
+    lang === "tr"
+      ? `OED Köprü: ${on ? "AÇIK" : "KAPALI"}`
+      : `OED Bridge: ${on ? "ON" : "OFF"}`;
+}
+
+const initBridgeParam = new URLSearchParams(window.location.search).get("bridge");
+streamBridge.setEnabled(initBridgeParam !== "off");
+syncBridgeButton();
+document.getElementById("btnBridge").onclick = () => {
+  streamBridge.setEnabled(!streamBridge.isEnabled());
+  syncBridgeButton();
 };
 
 const markDirty = () => { formDirty = true; };

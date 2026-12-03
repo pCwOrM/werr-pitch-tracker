@@ -466,8 +466,46 @@ function _springStep(pos, vel, target, omega, dtSec) {
 }
 
 export class WerrStreamBridge {
-  constructor() {
+  constructor(options = {}) {
+    this.mode = options.mode === "off" ? "off" : "oed_60fps";
     this.reset();
+  }
+
+  isEnabled() {
+    return this.mode !== "off";
+  }
+
+  setMode(mode) {
+    this.mode = mode === "off" ? "off" : "oed_60fps";
+    if (this.currFrame) this._snapToCurrent();
+  }
+
+  setEnabled(enabled) {
+    this.setMode(enabled ? "oed_60fps" : "off");
+  }
+
+  _snapToCurrent() {
+    if (!this.currFrame) return;
+    this.ballState = {
+      x: this.currFrame.ball.x,
+      y: this.currFrame.ball.y,
+      z: this.currFrame.ball.z || 0,
+      vx: 0,
+      vy: 0,
+    };
+    this.ballTarget = {
+      x: this.currFrame.ball.x,
+      y: this.currFrame.ball.y,
+      z: this.currFrame.ball.z || 0,
+    };
+    this.ballDrift = { vx: 0, vy: 0 };
+    this.playerState.clear();
+    this.playerTarget.clear();
+    this.playerDrift.clear();
+    for (const p of this.currFrame.players || []) {
+      this.playerState.set(p.id, { x: p.x, y: p.y, vx: 0, vy: 0, meta: p });
+      this.playerTarget.set(p.id, { x: p.x, y: p.y, meta: p });
+    }
   }
 
   reset() {
@@ -568,6 +606,14 @@ export class WerrStreamBridge {
     }
     this.lastFrameTSec = frame.t_sec ?? this.lastFrameTSec;
 
+    if (this.mode === "off") {
+      this.currFrame = frame;
+      this.currArrivalMs = nowMs;
+      this.lastSampleMs = nowMs;
+      this._snapToCurrent();
+      return;
+    }
+
     this._advanceTo(nowMs);
     const measuredDt = Math.max(20, nowMs - this.currArrivalMs);
     if (measuredDt <= 2500) {
@@ -618,6 +664,15 @@ export class WerrStreamBridge {
 
   sample(nowMs = typeof performance !== "undefined" ? performance.now() : Date.now()) {
     if (!this.currFrame) return null;
+    if (this.mode === "off") {
+      return {
+        ball: this.currFrame.ball,
+        players: this.currFrame.players || [],
+        werr: this.currFrame.werr,
+        bridged: false,
+        gapMs: 0,
+      };
+    }
     this._advanceTo(nowMs);
 
     const elapsedMs = Math.max(0, nowMs - this.currArrivalMs);

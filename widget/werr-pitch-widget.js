@@ -5,9 +5,9 @@ import {
   evaluatePitchTelemetry,
   regimeLabel,
   synthesizeTacticalPlayers,
-} from "../src/werr_pitch_kernel.js?v=20261203i";
-import { PitchRenderer } from "../src/pitch_renderer.js?v=20261203i";
-import { MatchSimulator } from "../src/match_simulator.js?v=20261203i";
+} from "../src/werr_pitch_kernel.js?v=20261203j";
+import { PitchRenderer } from "../src/pitch_renderer.js?v=20261203j";
+import { MatchSimulator } from "../src/match_simulator.js?v=20261203j";
 
 /**
  * <werr-pitch-tracker
@@ -43,6 +43,7 @@ export class WerrPitchTrackerElement extends HTMLElement {
     const showPicker = pickerAttr !== null ? pickerAttr !== "false" : mode !== "compact";
     const initHome = this.getAttribute("home") || "WERR FC";
     const initAway = this.getAttribute("away") || "ATLETI LAB";
+    const bridgeOn = (this.getAttribute("bridge") || "on").toLowerCase() !== "off";
 
     const isLight = theme === "light";
     const bgWrap = isLight ? "#ffffff" : "#0d1422";
@@ -117,7 +118,7 @@ export class WerrPitchTrackerElement extends HTMLElement {
 
     const filter = new FeedIntegrityFilter();
     const matchRV = new MatchStateMachine();
-    const bridge = new WerrStreamBridge();
+    const bridge = new WerrStreamBridge({ mode: bridgeOn ? "oed_60fps" : "off" });
     const sim = new MatchSimulator();
     let prevMom = 0;
 
@@ -146,7 +147,7 @@ export class WerrPitchTrackerElement extends HTMLElement {
         regimeEl.className = `badge r${werr.regime_mod9}`;
       }
       if (metaEl) {
-        metaEl.textContent = `WERR O(1) · ${werr.latency_ms.toFixed(2)} ms · 60fps · ${filter.anomaliesFiltered} filtered`;
+        metaEl.textContent = `WERR O(1) · ${werr.latency_ms.toFixed(2)} ms · ${bridge.isEnabled() ? "60fps" : "RAW"} · ${filter.anomaliesFiltered} filtered`;
       }
       const tot = Math.max(0.01, werr.pressure_home + werr.pressure_away);
       const hp = Math.round((werr.pressure_home / tot) * 100);
