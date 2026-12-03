@@ -1,5 +1,5 @@
-import { WerrStreamBridge, evaluatePitchTelemetry } from "./werr_pitch_kernel.js?v=20261203g";
-import { PitchRenderer } from "./pitch_renderer.js?v=20261203g";
+import { WerrStreamBridge, evaluatePitchTelemetry } from "./werr_pitch_kernel.js?v=20261203h";
+import { PitchRenderer } from "./pitch_renderer.js?v=20261203h";
 
 const WS_BASE = "wss://tracker-ws.werr.io";
 const HTTP_BASE = "https://tracker-ws.werr.io";

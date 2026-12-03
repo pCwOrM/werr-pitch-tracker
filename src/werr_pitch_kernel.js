@@ -441,8 +441,8 @@ export class MatchStateMachine {
 
 /**
  * 60fps Deterministic WERR OED Sub-Frame Stream Bridge:
- * Bridges 1 Hz - 10 Hz or jittery WebSocket/CV packets with true C1-continuous
- * Cubic Hermite splines and Z/9Z-modulated OED v4.0 homeostatic velocity damping.
+ * Analytic critically-damped 2nd-order OED v4.0 spring-damper integrator
+ * (zeta = 1, zero packet-boundary resets) + Z/9Z-modulated gap bridging.
  */
 function _clampCoord(v) {
   return Math.max(1.0, Math.min(99.0, v));
@@ -455,23 +455,14 @@ function _clampVel(vx, vy, maxSpeed) {
   return { vx: vx * s, vy: vy * s };
 }
 
-function _hermitePos(p0, m0, p1, m1, t, dtSec) {
-  const t2 = t * t;
-  const t3 = t2 * t;
-  const h00 = 2.0 * t3 - 3.0 * t2 + 1.0;
-  const h10 = t3 - 2.0 * t2 + t;
-  const h01 = -2.0 * t3 + 3.0 * t2;
-  const h11 = t3 - t2;
-  return h00 * p0 + h10 * (m0 * dtSec) + h01 * p1 + h11 * (m1 * dtSec);
-}
-
-function _hermiteVel(p0, m0, p1, m1, t, dtSec) {
-  const t2 = t * t;
-  const dh00 = 6.0 * t2 - 6.0 * t;
-  const dh10 = 3.0 * t2 - 4.0 * t + 1.0;
-  const dh01 = -6.0 * t2 + 6.0 * t;
-  const dh11 = 3.0 * t2 - 2.0 * t;
-  return (dh00 * p0 + dh01 * p1) / dtSec + dh10 * m0 + dh11 * m1;
+function _springStep(pos, vel, target, omega, dtSec) {
+  const e = Math.exp(-omega * dtSec);
+  const dx = pos - target;
+  const c = vel + omega * dx;
+  return {
+    pos: target + (dx + c * dtSec) * e,
+    vel: (vel - omega * c * dtSec) * e,
+  };
 }
 
 export class WerrStreamBridge {
@@ -480,122 +471,104 @@ export class WerrStreamBridge {
   }
 
   reset() {
-    this.prevFrame = null;
     this.currFrame = null;
-    this.prevArrivalMs = 0;
     this.currArrivalMs = 0;
+    this.lastSampleMs = 0;
+    this.lastFrameTSec = null;
     this.intervalMs = 100.0;
-    this.prevBallVel = { vx: 0, vy: 0 };
-    this.currBallVel = { vx: 0, vy: 0 };
-    this.prevPlayerVel = new Map();
-    this.currPlayerVel = new Map();
+    this.ballState = { x: 50, y: 50, z: 0, vx: 0, vy: 0 };
+    this.ballTarget = { x: 50, y: 50, z: 0 };
+    this.ballDrift = { vx: 0, vy: 0 };
+    this.playerState = new Map(); // id -> { x, y, vx, vy, meta }
+    this.playerTarget = new Map(); // id -> { x, y, meta }
+    this.playerDrift = new Map(); // id -> { vx, vy }
   }
 
   hasData() {
     return this.currFrame !== null;
   }
 
-  _sampleInternal(nowMs) {
-    if (!this.currFrame) return null;
-    if (!this.prevFrame) {
-      return {
-        ball: this.currFrame.ball,
-        players: this.currFrame.players || [],
-        werr: this.currFrame.werr,
-        bridged: false,
-        gapMs: 0,
-        ballVel: { vx: 0, vy: 0 },
-        playerVel: new Map(),
-      };
-    }
+  _advanceTo(nowMs) {
+    if (!this.currFrame) return;
+    const rawDtMs = Math.max(0, nowMs - this.lastSampleMs);
+    if (rawDtMs <= 0) return;
+
+    const dtSec = Math.min(0.1, rawDtMs / 1000.0);
+    this.lastSampleMs = nowMs;
 
     const elapsedMs = Math.max(0, nowMs - this.currArrivalMs);
-    const spanMs = Math.max(60.0, this.intervalMs);
-    const dtSec = spanMs / 1000.0;
-    const alpha = elapsedMs / spanMs;
-
-    if (alpha <= 1.0) {
-      const t = alpha;
-      const bx = _clampCoord(_hermitePos(this.prevFrame.ball.x, this.prevBallVel.vx, this.currFrame.ball.x, this.currBallVel.vx, t, dtSec));
-      const by = _clampCoord(_hermitePos(this.prevFrame.ball.y, this.prevBallVel.vy, this.currFrame.ball.y, this.currBallVel.vy, t, dtSec));
-      const bz = (this.prevFrame.ball.z || 0) + ((this.currFrame.ball.z || 0) - (this.prevFrame.ball.z || 0)) * t;
-      const bvx = _hermiteVel(this.prevFrame.ball.x, this.prevBallVel.vx, this.currFrame.ball.x, this.currBallVel.vx, t, dtSec);
-      const bvy = _hermiteVel(this.prevFrame.ball.y, this.prevBallVel.vy, this.currFrame.ball.y, this.currBallVel.vy, t, dtSec);
-
-      const prevMap = new Map((this.prevFrame.players || []).map((p) => [p.id, p]));
-      const pVelOut = new Map();
-      const players = (this.currFrame.players || []).map((p) => {
-        const pp = prevMap.get(p.id);
-        if (!pp) return p;
-        const m0 = this.prevPlayerVel.get(p.id) || { vx: 0, vy: 0 };
-        const m1 = this.currPlayerVel.get(p.id) || { vx: 0, vy: 0 };
-        const px = _clampCoord(_hermitePos(pp.x, m0.vx, p.x, m1.vx, t, dtSec));
-        const py = _clampCoord(_hermitePos(pp.y, m0.vy, p.y, m1.vy, t, dtSec));
-        pVelOut.set(p.id, {
-          vx: _hermiteVel(pp.x, m0.vx, p.x, m1.vx, t, dtSec),
-          vy: _hermiteVel(pp.y, m0.vy, p.y, m1.vy, t, dtSec),
-        });
-        return { ...p, x: px, y: py };
-      });
-
-      return {
-        ball: { ...this.currFrame.ball, x: bx, y: by, z: bz },
-        players,
-        werr: this.currFrame.werr,
-        bridged: true,
-        gapMs: 0,
-        ballVel: { vx: bvx, vy: bvy },
-        playerVel: pVelOut,
-      };
-    }
-
-    // WERR OED v4.0 Homeostatic Velocity Damping during CPU/network gaps (capped at 2.5s)
-    const extraSec = Math.min(2.5, (elapsedMs - spanMs) / 1000.0);
+    const inGap = elapsedMs > this.intervalMs;
     const regime = this.currFrame.werr?.regime_mod9 ?? 3;
     const k = regime === 0 ? 4.2 : regime === 6 ? 2.6 : 1.5;
-    const expDamp = Math.exp(-k * extraSec);
-    const damp = (1.0 - expDamp) / k;
 
-    const bx = _clampCoord(this.currFrame.ball.x + this.currBallVel.vx * damp);
-    const by = _clampCoord(this.currFrame.ball.y + this.currBallVel.vy * damp);
+    let bxT = this.ballTarget.x;
+    let byT = this.ballTarget.y;
+    if (inGap) {
+      const extraSec = Math.min(2.5, (elapsedMs - this.intervalMs) / 1000.0);
+      const damp = (1.0 - Math.exp(-k * extraSec)) / k;
+      bxT = _clampCoord(bxT + this.ballDrift.vx * damp);
+      byT = _clampCoord(byT + this.ballDrift.vy * damp);
+    }
 
-    const pVelOut = new Map();
-    const players = (this.currFrame.players || []).map((p) => {
-      const pv = this.currPlayerVel.get(p.id);
-      if (!pv) return p;
-      pVelOut.set(p.id, { vx: pv.vx * expDamp, vy: pv.vy * expDamp });
-      return {
-        ...p,
-        x: _clampCoord(p.x + pv.vx * damp),
-        y: _clampCoord(p.y + pv.vy * damp),
-      };
-    });
+    const sx = _springStep(this.ballState.x, this.ballState.vx, bxT, 16.0, dtSec);
+    const sy = _springStep(this.ballState.y, this.ballState.vy, byT, 16.0, dtSec);
+    this.ballState.x = _clampCoord(sx.pos);
+    this.ballState.y = _clampCoord(sy.pos);
+    this.ballState.vx = sx.vel;
+    this.ballState.vy = sy.vel;
+    this.ballState.z += (this.ballTarget.z - this.ballState.z) * Math.min(1.0, dtSec * 14.0);
 
-    return {
-      ball: { ...this.currFrame.ball, x: bx, y: by },
-      players,
-      werr: this.currFrame.werr,
-      bridged: true,
-      gapMs: Math.round(elapsedMs - spanMs),
-      ballVel: { vx: this.currBallVel.vx * expDamp, vy: this.currBallVel.vy * expDamp },
-      playerVel: pVelOut,
-    };
+    for (const [pid, tgt] of this.playerTarget.entries()) {
+      const st = this.playerState.get(pid);
+      if (!st) {
+        this.playerState.set(pid, { x: tgt.x, y: tgt.y, vx: 0, vy: 0, meta: tgt.meta });
+        continue;
+      }
+      let pxT = tgt.x;
+      let pyT = tgt.y;
+      if (inGap) {
+        const extraSec = Math.min(2.5, (elapsedMs - this.intervalMs) / 1000.0);
+        const damp = (1.0 - Math.exp(-k * extraSec)) / k;
+        const pv = this.playerDrift.get(pid) || { vx: 0, vy: 0 };
+        pxT = _clampCoord(pxT + pv.vx * damp);
+        pyT = _clampCoord(pyT + pv.vy * damp);
+      }
+      const psx = _springStep(st.x, st.vx, pxT, 9.5, dtSec);
+      const psy = _springStep(st.y, st.vy, pyT, 9.5, dtSec);
+      st.x = _clampCoord(psx.pos);
+      st.y = _clampCoord(psy.pos);
+      st.vx = psx.vel;
+      st.vy = psy.vel;
+      st.meta = tgt.meta;
+    }
   }
 
   pushAnchor(frame, nowMs = typeof performance !== "undefined" ? performance.now() : Date.now()) {
     if (!this.currFrame) {
-      this.prevFrame = frame;
       this.currFrame = frame;
-      this.prevArrivalMs = nowMs;
       this.currArrivalMs = nowMs;
-      this.prevBallVel = { vx: 0, vy: 0 };
-      this.currBallVel = { vx: 0, vy: 0 };
-      this.prevPlayerVel.clear();
-      this.currPlayerVel.clear();
+      this.lastSampleMs = nowMs;
+      this.lastFrameTSec = frame.t_sec ?? null;
+      this.ballState = { x: frame.ball.x, y: frame.ball.y, z: frame.ball.z || 0, vx: 0, vy: 0 };
+      this.ballTarget = { x: frame.ball.x, y: frame.ball.y, z: frame.ball.z || 0 };
+      this.ballDrift = { vx: 0, vy: 0 };
+      this.playerState.clear();
+      this.playerTarget.clear();
+      this.playerDrift.clear();
+      for (const p of frame.players || []) {
+        this.playerState.set(p.id, { x: p.x, y: p.y, vx: 0, vy: 0, meta: p });
+        this.playerTarget.set(p.id, { x: p.x, y: p.y, meta: p });
+      }
       return;
     }
 
-    const displayed = this._sampleInternal(nowMs);
+    // Ignore duplicate frames with identical t_sec so velocity never stalls
+    if (frame.t_sec !== undefined && this.lastFrameTSec !== null && frame.t_sec === this.lastFrameTSec) {
+      return;
+    }
+    this.lastFrameTSec = frame.t_sec ?? this.lastFrameTSec;
+
+    this._advanceTo(nowMs);
     const measuredDt = Math.max(20, nowMs - this.currArrivalMs);
     if (measuredDt <= 2500) {
       const clampedDt = Math.max(80, Math.min(1800, measuredDt));
@@ -603,55 +576,63 @@ export class WerrStreamBridge {
     }
 
     const dtSec = Math.max(0.06, this.intervalMs / 1000.0);
-    const rawTargetBallVel = {
-      vx: (frame.ball.x - displayed.ball.x) / dtSec,
-      vy: (frame.ball.y - displayed.ball.y) / dtSec,
-    };
-    const entryBallVel = _clampVel(displayed.ballVel.vx, displayed.ballVel.vy, 42.0);
-    const exitBallVel = _clampVel(
-      0.65 * rawTargetBallVel.vx + 0.35 * entryBallVel.vx,
-      0.65 * rawTargetBallVel.vy + 0.35 * entryBallVel.vy,
+    const rawBV = _clampVel(
+      (frame.ball.x - this.ballTarget.x) / dtSec,
+      (frame.ball.y - this.ballTarget.y) / dtSec,
       42.0
     );
+    this.ballDrift = {
+      vx: 0.65 * rawBV.vx + 0.35 * this.ballDrift.vx,
+      vy: 0.65 * rawBV.vy + 0.35 * this.ballDrift.vy,
+    };
+    this.ballTarget = { x: frame.ball.x, y: frame.ball.y, z: frame.ball.z || 0 };
 
-    const dispMap = new Map((displayed.players || []).map((p) => [p.id, p]));
-    const nextPrevPVel = new Map();
-    const nextCurrPVel = new Map();
+    const nextIds = new Set();
     for (const p of frame.players || []) {
-      const dp = dispMap.get(p.id);
-      if (dp) {
-        const eVel = _clampVel(
-          (displayed.playerVel.get(p.id)?.vx ?? 0),
-          (displayed.playerVel.get(p.id)?.vy ?? 0),
-          14.0
-        );
-        const tVx = (p.x - dp.x) / dtSec;
-        const tVy = (p.y - dp.y) / dtSec;
-        const cVel = _clampVel(0.65 * tVx + 0.35 * eVel.vx, 0.65 * tVy + 0.35 * eVel.vy, 14.0);
-        nextPrevPVel.set(p.id, eVel);
-        nextCurrPVel.set(p.id, cVel);
+      nextIds.add(p.id);
+      const prevTgt = this.playerTarget.get(p.id);
+      if (prevTgt) {
+        const rawPV = _clampVel((p.x - prevTgt.x) / dtSec, (p.y - prevTgt.y) / dtSec, 14.0);
+        const oldD = this.playerDrift.get(p.id) || { vx: 0, vy: 0 };
+        this.playerDrift.set(p.id, {
+          vx: 0.65 * rawPV.vx + 0.35 * oldD.vx,
+          vy: 0.65 * rawPV.vy + 0.35 * oldD.vy,
+        });
+      }
+      this.playerTarget.set(p.id, { x: p.x, y: p.y, meta: p });
+      if (!this.playerState.has(p.id)) {
+        this.playerState.set(p.id, { x: p.x, y: p.y, vx: 0, vy: 0, meta: p });
+      }
+    }
+    for (const pid of [...this.playerTarget.keys()]) {
+      if (!nextIds.has(pid)) {
+        this.playerTarget.delete(pid);
+        this.playerState.delete(pid);
+        this.playerDrift.delete(pid);
       }
     }
 
-    this.prevFrame = { ball: displayed.ball, players: displayed.players, werr: displayed.werr };
     this.currFrame = frame;
-    this.prevBallVel = entryBallVel;
-    this.currBallVel = exitBallVel;
-    this.prevPlayerVel = nextPrevPVel;
-    this.currPlayerVel = nextCurrPVel;
-    this.prevArrivalMs = this.currArrivalMs;
     this.currArrivalMs = nowMs;
   }
 
   sample(nowMs = typeof performance !== "undefined" ? performance.now() : Date.now()) {
-    const res = this._sampleInternal(nowMs);
-    if (!res) return null;
+    if (!this.currFrame) return null;
+    this._advanceTo(nowMs);
+
+    const elapsedMs = Math.max(0, nowMs - this.currArrivalMs);
+    const gapMs = Math.max(0, Math.round(elapsedMs - this.intervalMs));
+    const players = [];
+    for (const st of this.playerState.values()) {
+      players.push({ ...st.meta, x: st.x, y: st.y });
+    }
+
     return {
-      ball: res.ball,
-      players: res.players,
-      werr: res.werr,
-      bridged: res.bridged,
-      gapMs: res.gapMs,
+      ball: { ...this.currFrame.ball, x: this.ballState.x, y: this.ballState.y, z: this.ballState.z },
+      players,
+      werr: this.currFrame.werr,
+      bridged: true,
+      gapMs,
     };
   }
 }

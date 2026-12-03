@@ -192,7 +192,11 @@ def _detect_objects_opencv(
             fill = area / max(1.0, float(bw * bh))
             if ratio > 0.65 and fill >= 0.45 and area > best_score:
                 best_score = area
-                ball_px = (x + bw * 0.5, y + bh * 0.5)
+                m = cv2.moments(c)
+                if m["m00"] > 0:
+                    ball_px = (m["m10"] / m["m00"], m["m01"] / m["m00"])
+                else:
+                    ball_px = (x + bw * 0.5, y + bh * 0.5)
 
     ball_xy = _map_pt(*ball_px, H) if ball_px else (prev_ball if prev_ball is not None else (50.0, 50.0))
 
@@ -202,7 +206,9 @@ def _detect_objects_opencv(
     for idx, c in enumerate(cnts_h[:11]):
         if cv2.contourArea(c) >= 15.0:
             x, y, bw, bh = cv2.boundingRect(c)
-            px, py = _map_pt(x + bw * 0.5, y + bh, H)
+            m = cv2.moments(c)
+            cx_sub = (m["m10"] / m["m00"]) if m["m00"] > 0 else (x + bw * 0.5)
+            px, py = _map_pt(cx_sub, y + bh, H)
             players.append({"id": f"H{idx+1}", "team": "home", "num": idx + 1, "x": px, "y": py})
 
     red1 = cv2.inRange(hsv, np.array([0, 120, 80]), np.array([12, 255, 255]))
@@ -211,7 +217,9 @@ def _detect_objects_opencv(
     for idx, c in enumerate(cnts_a[:11]):
         if cv2.contourArea(c) >= 15.0:
             x, y, bw, bh = cv2.boundingRect(c)
-            px, py = _map_pt(x + bw * 0.5, y + bh, H)
+            m = cv2.moments(c)
+            cx_sub = (m["m10"] / m["m00"]) if m["m00"] > 0 else (x + bw * 0.5)
+            px, py = _map_pt(cx_sub, y + bh, H)
             players.append({"id": f"A{idx+1}", "team": "away", "num": idx + 1, "x": px, "y": py})
 
     return ball_xy, players

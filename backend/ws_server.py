@@ -574,11 +574,15 @@ async def stream_handler(websocket: Any, legacy_path: Optional[str] = None) -> N
     try:
         if mode == "cv":
             t_sec = 0.0
+            last_sent_ts = -1.0
             while True:
                 now = time.time()
                 cv_frame = _CV_LIVE_STATE["frame"]
-                if cv_frame is not None and (now - _CV_LIVE_STATE["updated_at"]) <= 5.0:
-                    await websocket.send(json.dumps(cv_frame, separators=(",", ":")))
+                upd = _CV_LIVE_STATE["updated_at"]
+                if cv_frame is not None and (now - upd) <= 5.0:
+                    if upd != last_sent_ts:
+                        last_sent_ts = upd
+                        await websocket.send(json.dumps(cv_frame, separators=(",", ":")))
                 else:
                     fallback = generate_synthetic_frame(t_sec)
                     werr = evaluate_pitch_telemetry(fallback["ball"], [], prev_mom)
@@ -588,7 +592,7 @@ async def stream_handler(websocket: Any, legacy_path: Optional[str] = None) -> N
                         **fallback,
                         "match_id": "WERR-CV-STANDBY",
                         "home_name": "CV STANDBY",
-                        "away_name": "PCWRM READY",
+                        "away_name": "CV READY",
                         "source_mode": "cv_standby_synthetic",
                         "score": {"home": 0, "away": 0},
                         "players_on_pitch": {"home": 11, "away": 11},
@@ -596,7 +600,7 @@ async def stream_handler(websocket: Any, legacy_path: Optional[str] = None) -> N
                     }
                     await websocket.send(json.dumps(payload, separators=(",", ":")))
                     t_sec = round(t_sec + 0.1, 3)
-                await asyncio.sleep(0.1)
+                await asyncio.sleep(0.05)
 
         elif mode == "replay":
             frames = load_pitchstream_json(SAMPLE_REPLAY)
