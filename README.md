@@ -38,7 +38,7 @@ WERR Pitch Tracker is an open, zero-cost-start live sports visualization and tac
 
 ## Core Differentiators (WERR-STD-2026-REV3)
 
-1. **Zero-Storage $O(1)$ Procedural Boundary Dynamics ($z_{n+1} = z_n^2 + c$):** Derives real-time spatial danger and pressure weights from a 24-byte coordinate seed `(cx, cy, zoom)` in `< 1 ms` with zero GPU/VRAM overhead.
+1. **Constant-Storage $O(1)$ Procedural Boundary Dynamics ($z_{n+1} = z_n^2 + c$):** Derives real-time spatial danger and pressure weights from a 24-byte coordinate seed `(cx, cy, zoom)` in `< 1 ms` with zero GPU/VRAM overhead.
 2. **$\mathbb{Z}/9\mathbb{Z}$ Modular Residue Chassis ($\mathcal{I}_3 = \{0, 3, 6\}$):**
    - `τ ≡ 3 (mod 9)` **LAMINAR:** Balanced build-up, stable defensive block.
    - `τ ≡ 6 (mod 9)` **BIFURCATION:** High press, transition, line-breaking threshold.
