@@ -4,7 +4,7 @@
 **Tarih:** 2 Aralık 2026  
 **Yazar / Ekip:** Volkan Dağlı (`@pCwOrM`) · ITouch Systems Research & Development Group  
 **Canlı Portal:** [`https://tracker.werr.io/`](https://tracker.werr.io/) · **GitHub:** [`pCwOrM/werr-pitch-tracker`](https://github.com/pCwOrM/werr-pitch-tracker)  
-**Terminoloji Standardı:** `WERR-STD-2026-REV3` (*Procedural Boundary Dynamics*, *Polynomial Escape-Time Kernel*, *$\mathbb{Z}/9\mathbb{Z}$ Modular Residue Chassis*, *Zero-Storage $O(1)$ Procedural Synthesis*)
+**Terminoloji Standardı:** `WERR-STD-2026-REV4.1` (*Complex Quadratic Boundary Dynamics ($\partial \mathcal{M}$)*, *Polynomial Escape-Time Kernel*, *$\mathbb{Z}/9\mathbb{Z}$ Modular Residue Ring*, *Constant-Storage ($O(1)$ / 24-Byte) Procedural Neural Synthesis*)
 
 ---
 
@@ -12,7 +12,7 @@
 
 Sektördeki mevcut **Match Tracker / Pitch Tracker** ürünleri (Sportradar/Betradar LMT, DATA.BET, Score24, Genius Sports), dışarıdan gelen olay/koordinat akışını ekrana çizen **pasif birer görselleştirme katmanıdır**. "Ne oldu?" sorusunu animasyonla gösterirler; ancak sahadaki mekânsal-zamansal baskının **kırılma eşiğini** ölçmezler, gelen akıştaki fiziksel imkânsızlıkları (*spoof/teleport*) deterministik olarak temizlemezler ve VAR iptali gibi durum geçişlerini matematiksel olarak ispatlamazlar.
 
-**WERR Pitch Tracker**, bu pasif görselleştirme paradigmasını kökten değiştirerek **gerçek zamanlı, sıfır-depolamalı ($O(1)$), biçimsel olarak doğrulanmış (Lean 4 `0 sorry`) bir Mekânsal-Zamansal Dinamik Sistem Gözlemcisi** inşa eder:
+**WERR Pitch Tracker**, bu pasif görselleştirme paradigmasını kökten değiştirerek **gerçek zamanlı, sabit-depolamalı ($O(1)$ / 24-bayt), biçimsel olarak doğrulanmış (Lean 4 `0 sorry`) bir Mekânsal-Zamansal Dinamik Sistem Gözlemcisi** inşa eder:
 - **Sıfır Açık Port & Zero-Trust Kenar Mimarisi:** Ön yüz küresel CDN üzerinde çalışır; canlı veri akışı dışarıya port açmayan sıfır-güven (*Zero-Trust*) şifreli kenar tüneli üzerinden izole biçimde aktarılır.
 - **60fps Deterministik WERR OED Akış Köprüsü:** Düşük frekanslı (1 Hz – 10 Hz) veya dalgalı ağ paketlerini tarayıcı içinde **Kübik Hermite + OED v4.0 Homeostatik Sönümleme** ile 60fps kesintisiz akıcılığa yükseltir.
 - **Hibrit Çoklu-Kaynak Besleme:** Tek bir standart `PitchStream v1.0` WebSocket şeması üzerinde **Sentetik 20 Hz Motor + Açık Veri Replay (`kloppy` / SkillCorner / Metrica / StatsBomb) + Çift Canlı API (`Sportmonks` & `API-Football`) + Bilgisayarlı Görü (CV)** aynı anda ve kesintisiz çalışır.
@@ -63,7 +63,7 @@ flowchart TB
 
 ### 3.1. 24-Byte $O(1)$ Prosedürel Sınır Dinamikleri ($z_{n+1} = z_n^2 + c$)
 Geleneksel analiz motorları tehlike/baskı tahmini için milyonlarca parametreli sinir ağları veya ağır sunucu GPU kümeleri gerektirir. WERR Pitch Tracker ise topun $(x, y)$ koordinatlarını ve çevreleyen oyuncu yoğunluğunu 24-byte'lık bir tohum `(cx, cy, zoom)` üzerinden kuadratik kaçış zamanı çekirdeğine (*Polynomial Escape-Time Kernel*) haritalar:
-- **Sıfır Depolama ($O(1)$ bellek):** Önceden eğitilmiş dev model ağırlıkları tutmaz.
+- **Sabit-Depolamalı ($O(1)$ / 24-bayt bellek):** Önceden eğitilmiş dev model ağırlıkları tutmaz.
 - **Tarayıcı İçi `< 1 ms` & `0 VRAM`:** Hesaplama doğrudan istemcide milisaniye altında tamamlanır.
 
 ### 3.2. $\mathbb{Z}/9\mathbb{Z}$ Modüler Rezonans Şasisi ($\mathcal{I}_3 = \{0, 3, 6\}$)

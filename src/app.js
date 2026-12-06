@@ -5,9 +5,9 @@ import {
   evaluatePitchTelemetry,
   regimeLabel,
   synthesizeTacticalPlayers,
-} from "./werr_pitch_kernel.js?v=20261203l";
-import { PitchRenderer } from "./pitch_renderer.js?v=20261203l";
-import { MatchSimulator } from "./match_simulator.js?v=20261203l";
+} from "./werr_pitch_kernel.js?v=20261206a";
+import { PitchRenderer } from "./pitch_renderer.js?v=20261206a";
+import { MatchSimulator } from "./match_simulator.js?v=20261206a";
 import {
   API_ORIGIN,
   WS_ORIGIN,
@@ -16,7 +16,7 @@ import {
   isProActive,
   onAuthChange,
   openAuthModal,
-} from "./auth_client.js?v=20261203l";
+} from "./auth_client.js?v=20261206a";
 
 const canvas = document.getElementById("pitchCanvas");
 const renderer = new PitchRenderer(canvas);
@@ -552,8 +552,8 @@ document.getElementById("btnLang").onclick = () => {
     ? "Canlı Maç ve Prosedürel Sınır Telemetrisi"
     : "Live Match & Procedural Boundary Telemetry";
   document.getElementById("subtitleText").textContent = tr
-    ? "Sıfır Depolama O(1) Çekirdek · Z/9Z Modüler Rezonans Şasisi · MatchRV Doğrulamalı"
-    : "Zero-Storage O(1) Kernel · Z/9Z Modular Residue Chassis · MatchRV Verified";
+    ? "Sabit-Depolamalı O(1) Çekirdek · Z/9Z Modüler Rezonans Şasisi · MatchRV Doğrulamalı"
+    : "Constant-Storage O(1) Kernel · Z/9Z Modular Residue Chassis · MatchRV Verified";
   document.getElementById("btnCam2d").textContent = tr ? "2B Taktik" : "2D Tactical";
   document.getElementById("btnCam25d").textContent = tr ? "2.5B İzometrik" : "2.5D Isometric";
   document.getElementById("btnRadar").textContent = tr ? "Z/9Z Radarı" : "Z/9Z Radar";

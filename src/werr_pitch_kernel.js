@@ -206,7 +206,7 @@ export function regimeLabel(regimeMod9, lang = "en") {
 }
 
 /**
- * Zero-storage procedural danger & momentum evaluator using 24-byte seed (cx, cy, zoom).
+ * Constant-storage (O(1) / 24-byte) procedural danger & momentum evaluator using 24-byte seed (cx, cy, zoom).
  */
 export function evaluatePitchTelemetry(ball, players = [], prevMomentum = 0.0, eventType = null) {
   const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();

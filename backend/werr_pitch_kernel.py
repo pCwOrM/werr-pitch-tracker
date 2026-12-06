@@ -148,7 +148,7 @@ def evaluate_pitch_telemetry(
     prev_momentum: float = 0.0,
     event_type: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Zero-storage procedural danger & momentum evaluator using 24-byte seed."""
+    """Constant-storage (O(1) / 24-byte) procedural danger & momentum evaluator using 24-byte seed."""
     t0 = time.perf_counter()
     bx = max(0.0, min(100.0, float(ball.get("x", 50.0))))
     by = max(0.0, min(100.0, float(ball.get("y", 50.0))))
